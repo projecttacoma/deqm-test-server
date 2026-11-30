@@ -34,7 +34,6 @@ export interface CollectDataQuery {
 // https://build.fhir.org/ig/HL7/bulk-data/export.html#response---output-manifest
 
 export interface ExportManifest {
-  submissionId: string;
   transactionTime: string;
   request?: string;
   requiresAccessToken: boolean;

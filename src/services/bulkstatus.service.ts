@@ -36,7 +36,7 @@ export async function checkBulkStatus(req: any, res: any) {
   ) {
     // We need to build the export manifest with a TS type that we define since it is not a
     // FHIR resource. See https://build.fhir.org/ig/HL7/bulk-data/export.html#response---output-manifest
-    const exportManifest: ExportManifest = {
+    const exportManifest: ExportManifest & { submissionId: string } = {
       submissionId: submissionStatus.submissionId,
       transactionTime: new Date() as unknown as string,
       request: `${req.protocol}://${req.hostname}${req.originalUrl}`,

@@ -8,13 +8,7 @@ import { getExtAuthConfig } from '../config/extAuthConfig';
 import logger from '../server/logger';
 import 'node-jose';
 
-declare module 'node-jose' {
-  namespace JWK {
-    interface Key {
-      algorithms(mode?: string): string[];
-    }
-  }
-}
+type SigningKey = jose.JWK.Key & { algorithms(mode: 'sign'): string[] };
 
 const privateKeyFile = process.env.JWT_PRIVATE_KEY_FILE;
 
@@ -162,7 +156,11 @@ function getSigningAlgorithm(key: jose.JWK.Key) {
 
   const algorithm = key.alg || defaults[key.kty];
 
-  if (!algorithm || !SUPPORTED_ALGORITHMS.includes(algorithm) || !key.algorithms('sign').includes(algorithm)) {
+  if (
+    !algorithm ||
+    !SUPPORTED_ALGORITHMS.includes(algorithm) ||
+    !(key as SigningKey).algorithms('sign').includes(algorithm)
+  ) {
     throw new Error('Private key does not support RS384 or ES384 signing');
   }
 
@@ -209,9 +207,9 @@ async function getPrivateKey() {
     // - alg: "RS384" or "ES384"
     // - key_ops: ["sign"] (required by this loader for now, note this is optional in JWK spec)
     // - the private key material needed for signing
-    const keys = JSON.parse(keyFileText);
-    const keyAsJson = keys.keys.find(
-      (k: any) => SUPPORTED_ALGORITHMS.includes(k['alg']) && k['key_ops']?.includes('sign')
+    const jwks: { keys: { alg?: string; key_ops?: string[] }[] } = JSON.parse(keyFileText);
+    const keyAsJson = jwks.keys.find(
+      key => key.alg !== undefined && SUPPORTED_ALGORITHMS.includes(key.alg) && key.key_ops?.includes('sign')
     );
     if (!keyAsJson) {
       throw new Error(
