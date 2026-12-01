@@ -7,7 +7,7 @@ import path from 'node:path';
 export const JwtAuthConfigSchema = z.object({
   type: z.literal('jwt'),
   url: z.string(),
-  authUrl: z.string(),
+  authUrl: z.string().optional(),
   clientId: z.string(),
   customScopes: z.string().optional()
 });
