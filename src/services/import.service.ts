@@ -1,4 +1,10 @@
-import { createBulkSubmissionStatus, getBulkSubmissionStatus, updateSubmissionStatus } from '../database/dbOperations';
+import {
+  addPendingBulkImportRequest,
+  createBulkSubmissionStatus,
+  getBulkSubmissionStatus,
+  removePendingBulkImportRequest,
+  updateSubmissionStatus
+} from '../database/dbOperations';
 import { importQueue } from '../queue/importQueue';
 import logger from '../server/logger';
 import { BadRequestError } from '../util/errorUtils';
@@ -54,12 +60,19 @@ async function bulkImport(req: any, res: any) {
       `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`
     );
   }
+
+  const requestedStatus = submissionStatus?.code;
+  const closesSubmission = requestedStatus === 'completed' || requestedStatus === 'stopped';
+
   if (!bulkSubmissionStatus) {
-    bulkSubmissionStatus = await createBulkSubmissionStatus(submitter, submissionId, submissionStatus);
-  } else if (submissionStatus?.code === 'completed' || submissionStatus?.code === 'stopped') {
-    // Update submission status to prevent any further incoming requests
-    await updateSubmissionStatus(submitter, submissionId, submissionStatus.code);
+    bulkSubmissionStatus = await createBulkSubmissionStatus(
+      submitter,
+      submissionId,
+      closesSubmission ? undefined : submissionStatus
+    );
   }
+
+  const manifestId = await addPendingBulkImportRequest(bulkSubmissionStatus.id, manifestUrl, baseUrl);
 
   const job = importQueue.createJob({
     submissionClientId: bulkSubmissionStatus.id,
@@ -71,7 +84,14 @@ async function bulkImport(req: any, res: any) {
   job.retries(30);
   job.backoff('fixed', 1000);
 
-  const createdJob = await job.save();
+  const createdJob = await job.save().catch(async error => {
+    await removePendingBulkImportRequest(manifestId);
+    throw error;
+  });
+
+  if (closesSubmission) {
+    await updateSubmissionStatus(submitter, submissionId, requestedStatus);
+  }
 
   logger.debug(`Queued manifest retrieval job ${createdJob.id} for ${manifestUrl}`);
 

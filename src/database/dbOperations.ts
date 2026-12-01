@@ -66,7 +66,7 @@ export interface BulkImportStatus {
   resourcesToExportCount: number;
   totalResourceCount: number;
   failedOutcomes: string[];
-  importManifest: ExportManifest;
+  importManifest?: ExportManifest;
   manifestUrl: string;
   baseUrl: string;
   cancelled?: boolean;
@@ -336,12 +336,7 @@ export async function failCollectDataRequest(id: string, error: unknown) {
  * which can be queried to get updates on the status of the bulk import
  * @returns {string} the id of the manifest-specific bulk status
  */
-export async function addPendingBulkImportRequest(
-  manifest: ExportManifest,
-  clientId: string,
-  manifestUrl: string,
-  baseUrl: string
-) {
+export async function addPendingBulkImportRequest(clientId: string, manifestUrl: string, baseUrl: string) {
   // Reproducible ID assigned for this manifest for the requesting client
   const manifestId = createManifestHash(clientId, manifestUrl);
 
@@ -368,7 +363,6 @@ export async function addPendingBulkImportRequest(
     resourcesToExportCount: -1,
     totalResourceCount: -1,
     failedOutcomes: [],
-    importManifest: manifest,
     manifestUrl: manifestUrl,
     baseUrl: baseUrl,
     importJobIds: [],
@@ -377,6 +371,14 @@ export async function addPendingBulkImportRequest(
   logger.debug(`Adding a bulkImportStatus for clientId ${clientId} with manifestId: ${manifestId}`);
   await collection.insertOne(bulkImportStatus);
   return manifestId;
+}
+
+export async function removePendingBulkImportRequest(manifestId: string) {
+  await db.collection('bulkImportStatuses').deleteOne({
+    id: manifestId,
+    status: 'In Progress',
+    importManifest: { $exists: false }
+  });
 }
 
 /**
@@ -570,7 +572,12 @@ export async function getBulkImportStatus(manifestId: string): Promise<BulkImpor
  * @param {string} manifestId The id signifying the bulk status request
  * @param {number} fileCount The number of output ndjson URLs returned by the export server
  */
-export async function initializeBulkFileCount(manifestId: string, fileCount: number, resourceCount: number) {
+export async function initializeBulkFileCount(
+  manifestId: string,
+  fileCount: number,
+  resourceCount: number,
+  importManifest?: ExportManifest
+) {
   const collection = db.collection('bulkImportStatuses');
   logger.debug(`Initializing bulk file count for bulkImportStatus with manifestId: ${manifestId}`);
   await collection.findOneAndUpdate(
@@ -582,7 +589,8 @@ export async function initializeBulkFileCount(manifestId: string, fileCount: num
         totalFileCount: fileCount,
         resourcesToExportCount: resourceCount,
         totalResourceCount: resourceCount,
-        successCount: 0
+        successCount: 0,
+        ...(importManifest && { importManifest })
       }
     }
   );

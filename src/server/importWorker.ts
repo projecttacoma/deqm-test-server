@@ -9,7 +9,9 @@ import {
   ExportManifest,
   initializeBulkFileCount,
   pushImportJob,
-  pushNdjsonJobs
+  pushNdjsonJobs,
+  failBulkImportRequest,
+  completeBulkImportRequest
 } from '../database/dbOperations';
 import ndjsonQueue from '../queue/ndjsonProcessQueue';
 import logger from './logger';
@@ -20,7 +22,14 @@ import { BadRequestError } from '../util/errorUtils';
 import { deleteQueue } from '../queue/deleteQueue';
 
 logger.info(`import-worker-${process.pid}: Import Worker Started!`);
-const importQueue = new Queue('import', {
+interface ImportJobData {
+  submissionClientId: string;
+  manifestUrl: string;
+  providerBaseUrl: string;
+  replacesManifestUrl?: string;
+}
+
+const importQueue = new Queue<ImportJobData>('import', {
   redis: {
     host: process.env.REDIS_HOST || 'localhost',
     port: process.env.REDIS_PORT || 6379
@@ -29,14 +38,31 @@ const importQueue = new Queue('import', {
   activateDelayedJobs: true
 });
 
-// TODO: Update using bee-queue types
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-importQueue.process(async (job: any) => {
+importQueue.process(async job => {
+  const { submissionClientId, manifestUrl } = job.data;
+  const manifestEntry = createManifestHash(submissionClientId, manifestUrl);
+
+  try {
+    return await processManifest(job, manifestEntry);
+  } catch (error) {
+    if (job.options.retries === 0) {
+      await failBulkImportRequest(manifestEntry, error instanceof Error ? error : new Error(String(error)));
+    }
+    throw error;
+  }
+});
+
+async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
   if (await checkCancelled(job.id)) {
     throw new Error('Import job canceled before start');
   }
-  // Payload of createJob exists on job.data
+
   const { submissionClientId, manifestUrl, providerBaseUrl, replacesManifestUrl } = job.data;
+
+  // Jobs queued before the submit handler created pending rows still need a row.
+  if (!(await getBulkImportStatus(manifestEntry))) {
+    await addPendingBulkImportRequest(submissionClientId, manifestUrl, providerBaseUrl);
+  }
 
   const providerClient = new FHIRClient(providerBaseUrl);
 
@@ -47,7 +73,9 @@ importQueue.process(async (job: any) => {
     });
   } catch (error) {
     // Throwing lets Bee Queue apply retries/backoff.
-    logger.warn(`Manifest ${manifestUrl} is not available yet; job ${job.id} will retry`);
+    if (job.options.retries > 0) {
+      logger.warn(`Manifest ${manifestUrl} is not available yet; job ${job.id} will retry`);
+    }
     throw error;
   }
 
@@ -55,17 +83,19 @@ importQueue.process(async (job: any) => {
   if (replacesManifestUrl) {
     const manifestId = createManifestHash(submissionClientId, replacesManifestUrl);
     const existingBulkImportRequest = await getBulkImportStatus(manifestId);
-    if (!existingBulkImportRequest) {
+    if (manifestId === manifestEntry || !existingBulkImportRequest?.importManifest) {
       throw new BadRequestError(`Unable to find status for manifest specified for replacement: ${replacesManifestUrl}`);
     }
     const jobInformation = await cancelBulkImport(manifestId);
     await stopJobs(jobInformation);
   }
 
-  const manifestEntry = await addPendingBulkImportRequest(manifest, submissionClientId, manifestUrl, providerBaseUrl);
-
   await pushImportJob(manifestEntry, job.id);
-  await initializeBulkFileCount(manifestEntry, manifest.output.length, -1);
+  await initializeBulkFileCount(manifestEntry, manifest.output.length, -1, manifest);
+  if (manifest.output.length === 0) {
+    await completeBulkImportRequest(manifestEntry);
+    return true;
+  }
 
   const ndjsonJobs = manifest.output.map(output =>
     ndjsonQueue.createJob({
@@ -85,7 +115,7 @@ importQueue.process(async (job: any) => {
   );
 
   return true;
-});
+}
 
 async function stopJobs(jobInformation: { importJobIds: string[]; ndjsonJobIds: string[] }) {
   const { importJobIds, ndjsonJobIds } = jobInformation;

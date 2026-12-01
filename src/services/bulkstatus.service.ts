@@ -14,15 +14,14 @@ export async function checkBulkStatus(req: any, res: any) {
   const clientId: string = req.params.client_id;
   logger.debug(`Retrieving bulkStatus entry for client: ${clientId}`);
 
+  const submissionStatus = await getBulkSubmissionStatusById(clientId);
   const bulkStatuses = await getBulkImportStatuses(clientId);
 
-  const submissionStatus = await getBulkSubmissionStatusById(clientId);
+  if (bulkStatuses.length === 0 && !submissionStatus) {
+    throw new NotFoundError(`Could not find any import manifests for submission with id: ${clientId}`);
+  }
 
-  if (!bulkStatuses || bulkStatuses.length === 0) {
-    if (!submissionStatus) {
-      throw new NotFoundError(`Could not find any import manifests for submission with id: ${clientId}`);
-    }
-
+  if (bulkStatuses.length === 0 || bulkStatuses.some(bs => bs.status === 'In Progress' && !bs.importManifest)) {
     res.status(202);
     res.set('Retry-After', '1');
     res.set('X-Progress', 'Waiting to retrieve submission manifest');
@@ -82,7 +81,7 @@ export async function checkBulkStatus(req: any, res: any) {
 
         const operationOutcomesOutput: fhir4.OperationOutcome[] = [];
         // here we want to write the OperationOutcomes to an ndjson file
-        for (const output of bulkStatus.importManifest.output) {
+        for (const output of bulkStatus.importManifest?.output ?? []) {
           const ndjsonStatus = await getNdjsonFileStatus(bulkStatus.id, output.url);
           if (ndjsonStatus) {
             //Add total of successes first
