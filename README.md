@@ -153,7 +153,7 @@ Optional parameters include:
 - `subjectGroup`: Group resource for which a measure will be calculated
 - `reporter`: reference to practitioner for which the measure will be calculated (only practitioner reference currently supported)
 
-Currently, `reporter` (for PractitionerRole and Organization references) parameters are not supported by the test server. Optional parameters `reporterResource`, `location`, `parameters`, `manifest`, `lastReceivedOn`, `excludeEvaluatedResources`, `stratifier`, and `supplementalData` are not supported by the test server. 
+Currently, `reporter` (for PractitionerRole and Organization references) parameters are not supported by the test server. Optional parameters `reporterResource`, `location`, `parameters`, `manifest`, `lastReceivedOn`, `excludeEvaluatedResources`, `stratifier`, and `supplementalData` are not supported by the test server.
 
 To use, first POST a measure bundle into your database, then send a GET or POST request to `http://localhost:3000/4_0_1/Measure/$evaluate`. Example `Parameters` object for POST `$evaluate`:
 
@@ -315,7 +315,7 @@ Check out the [Patient-everything operation spec](https://www.hl7.org/fhir/opera
 
 ### Bulk Import
 
-The server contains functionality for Bulk Import workflow capabilities as defined by the [Draft Bulk Submit IG](https://hackmd.io/@argonaut/rJoqHZrPle#Draft-Bulk-Submit-IG). This functionality works with a Bulk Export server, see the [bulk-export-server](https://github.com/projecttacoma/bulk-export-server) repository for an example.
+The server contains functionality for Bulk Submit workflow capabilities as defined by the [Bulk Data Access IG](https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html). This functionality works with a Bulk Export server, see the [bulk-export-server](https://github.com/projecttacoma/bulk-export-server) repository for an example.
 
 #### `$bulk-submit`
 
@@ -339,7 +339,7 @@ Example request body for a POST to `http://localhost:3000/4_0_1/$bulk-submit`:
   "parameter": [
     {
       "name": "manifestUrl",
-      "valueString": "http://localhost:3001/bulkstatus/d1551f79-6afa-40c4-95a1-e92b3394d415"
+      "valueUrl": "http://localhost:3001/bulkstatus/d1551f79-6afa-40c4-95a1-e92b3394d415"
     },
     {
       "name": "submitter",
@@ -353,7 +353,7 @@ Example request body for a POST to `http://localhost:3000/4_0_1/$bulk-submit`:
     },
     {
       "name": "fhirBaseUrl",
-      "valueString": "http://localhost:3001"
+      "valueUrl": "http://localhost:3001"
     }
   ]
 }
@@ -392,7 +392,7 @@ If successful, the operation will respond with a `Content-Location` header with 
 
 #### Bulk Data Status Polling Request
 
-The server follows a FHIR Asynchronous Request Pattern as defined by the [Bulk Submit Draft IG](https://hackmd.io/@argonaut/rJoqHZrPle#Bulk-Data-Status-Polling-Request) for request and response flows following a Bulk Status request.
+The server follows a FHIR Asynchronous Request Pattern as defined by the [Bulk Data Access IG](https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#bulk-data-status-request) for request and response flows following a Bulk Status request.
 
 The server's current implementation returns a partial export manifest and 202 while the submission is incomplete or is being processed. When complete, it returns an export manifest and 200 status.
 

@@ -7,8 +7,9 @@ export default class FHIRClient {
   private readonly http: AxiosInstance;
 
   constructor(private readonly baseUrl: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.http = axios.create({
-      baseURL: baseUrl.replace(/\/+$/, ''),
+      baseURL: this.baseUrl,
       headers: {
         Accept: 'application/fhir+json'
       }

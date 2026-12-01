@@ -1,7 +1,7 @@
 import {
   ExportManifest,
   getBulkImportStatuses,
-  getBulkSubmissionStatus,
+  getBulkSubmissionStatusById,
   getNdjsonFileStatus
 } from '../database/dbOperations';
 import logger from '../server/logger';
@@ -14,31 +14,33 @@ export async function checkBulkStatus(req: any, res: any) {
   const clientId: string = req.params.client_id;
   logger.debug(`Retrieving bulkStatus entry for client: ${clientId}`);
 
+  const submissionStatus = await getBulkSubmissionStatusById(clientId);
   const bulkStatuses = await getBulkImportStatuses(clientId);
 
-  // Note: This approach allows dashes in the submission id but not in the submitter value
-  const [submitterValue, submissionId] = [
-    clientId.slice(0, clientId.indexOf('-')),
-    clientId.slice(clientId.indexOf('-') + 1)
-  ];
-  const submissionStatus = await getBulkSubmissionStatus(submitterValue, submissionId);
-
-  if (!bulkStatuses || bulkStatuses.length === 0) {
+  if (bulkStatuses.length === 0 && !submissionStatus) {
     throw new NotFoundError(`Could not find any import manifests for submission with id: ${clientId}`);
   }
 
-  // For submission to finish, it must be marked as complete/aborted and no outstanding in progress imports
+  if (bulkStatuses.length === 0 || bulkStatuses.some(bs => bs.status === 'In Progress' && !bs.importManifest)) {
+    res.status(202);
+    res.set('Retry-After', '1');
+    res.set('X-Progress', 'Waiting to retrieve submission manifest');
+    return;
+  }
+
+  // For submission to finish, it must be marked as completed/stopped and no outstanding in progress imports
   if (
-    (submissionStatus?.status === 'complete' || submissionStatus?.status === 'aborted') &&
+    (submissionStatus?.status === 'completed' || submissionStatus?.status === 'stopped') &&
     !bulkStatuses.some(bs => bs.status === 'In Progress')
   ) {
     // We need to build the export manifest with a TS type that we define since it is not a
     // FHIR resource. See https://build.fhir.org/ig/HL7/bulk-data/export.html#response---output-manifest
-    const exportManifest: ExportManifest = {
+    const exportManifest: ExportManifest & { submissionId: string } = {
+      submissionId: submissionStatus.submissionId,
       transactionTime: new Date() as unknown as string,
       request: `${req.protocol}://${req.hostname}${req.originalUrl}`,
       requiresAccessToken: false,
-      extension: { submissionId: submissionId },
+      extension: { submissionId: submissionStatus.submissionId },
       output: [],
       error: []
     };
@@ -79,7 +81,7 @@ export async function checkBulkStatus(req: any, res: any) {
 
         const operationOutcomesOutput: fhir4.OperationOutcome[] = [];
         // here we want to write the OperationOutcomes to an ndjson file
-        for (const output of bulkStatus.importManifest.output) {
+        for (const output of bulkStatus.importManifest?.output ?? []) {
           const ndjsonStatus = await getNdjsonFileStatus(bulkStatus.id, output.url);
           if (ndjsonStatus) {
             //Add total of successes first
