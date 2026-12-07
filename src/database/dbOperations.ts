@@ -496,16 +496,20 @@ export async function createNdjsonStatus(manifestId: string, fileUrl: string, fa
 }
 
 /**
- * Updates an initial ndjson status and replaces failedOutcomes
+ * Records the final success count and failed outcomes for an ndjson file
  * @param {String} manifestId The id associated with the bulkImport request
  * @param {String} fileUrl The url for the resource ndjson
  * @param {Array} failedOutcomes An array of strings with messages detailing why the resource failed import
+ * @param {number} successCount The number of successfully imported rows
  */
-export async function updateNdjsonFailedOutcomes(manifestId: string, fileUrl: string, failedOutcomes: string[]) {
+export async function updateNdjsonOutcomes(
+  manifestId: string,
+  fileUrl: string,
+  failedOutcomes: string[],
+  successCount: number
+) {
   const collection = db.collection('ndjsonStatuses');
-  const update = {
-    failedOutcomes: failedOutcomes
-  };
+  const update = { failedOutcomes, successCount };
   await collection.findOneAndUpdate({ id: manifestId + fileUrl }, { $set: update });
 
   return manifestId;
