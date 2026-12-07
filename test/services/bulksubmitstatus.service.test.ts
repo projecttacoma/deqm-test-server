@@ -9,11 +9,13 @@ const bulkSubmitStatusInputMissingSubmitter = require('../fixtures/fhir-resource
 const bulkSubmitStatusInputMissingSubmissionId = require('../fixtures/fhir-resources/parameters/bulkSubmitStatusInputMissingSubmissionId.json');
 
 let server;
+let clientIds;
+
 describe('bulksubmitstatus.service', () => {
   beforeAll(async () => {
     const config = buildConfig();
     server = initialize(config);
-    await bulkStatusSetup();
+    clientIds = await bulkStatusSetup();
   });
 
   describe('bulkSubmitStatus logic', () => {
@@ -25,7 +27,9 @@ describe('bulksubmitstatus.service', () => {
         .set('content-type', 'application/json+fhir')
         .expect(202)
         .then(response => {
-          expect(response.headers['content-location']).toBeDefined();
+          expect(response.headers['content-location']).toEqual(
+            `${process.env.BASE_URL}/4_0_1/bulkstatus/${clientIds.get('COMPLETED_REQUEST')}`
+          );
         });
     });
 

@@ -1,38 +1,38 @@
 [
   {
-    "id": "submitter-PENDING_REQUEST",
+    "submissionId": "PENDING_REQUEST",
     "status": "completed"
   },
   {
-    "id": "submitter-PENDING_REQUEST_WITH_FILE_COUNT",
+    "submissionId": "PENDING_REQUEST_WITH_FILE_COUNT",
     "status": "completed"
   },
   {
-    "id": "submitter-PENDING_REQUEST_WITH_RESOURCE_COUNT",
+    "submissionId": "PENDING_REQUEST_WITH_RESOURCE_COUNT",
     "status": "completed"
   },
   {
-    "id": "submitter-ALMOST_COMPLETE_PENDING_REQUEST",
+    "submissionId": "ALMOST_COMPLETE_PENDING_REQUEST",
     "status": "completed"
   },
   {
-    "id": "submitter-COMPLETED_REQUEST",
+    "submissionId": "COMPLETED_REQUEST",
     "status": "completed"
   },
   {
-    "id": "submitter-COMPLETED_REQUEST_WITH_RESOURCE_ERRORS",
+    "submissionId": "COMPLETED_REQUEST_WITH_RESOURCE_ERRORS",
     "status": "completed"
   },
   {
-    "id": "submitter-ERROR_REQUEST",
+    "submissionId": "ERROR_REQUEST",
     "status": "completed"
   },
   {
-    "id": "submitter-COMPLETED_REQUEST_WITH_RESOURCE_COUNT",
+    "submissionId": "COMPLETED_REQUEST_WITH_RESOURCE_COUNT",
     "status": "completed"
   },
   {
-    "id": "submitter-IN_PROGRESS",
+    "submissionId": "IN_PROGRESS",
     "status": "in-progress"
   }
 ]

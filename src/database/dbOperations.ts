@@ -1,7 +1,7 @@
 import { db } from './connection';
 import logger from '../server/logger';
 import { Document, Filter } from 'mongodb';
-import { createManifestHash } from '../util/baseUtils';
+import { createManifestHash, createSubmissionHash } from '../util/baseUtils';
 import { BadRequestError } from '../util/errorUtils';
 import { CollectDataOutputFile } from '../operations/collectData';
 
@@ -45,12 +45,41 @@ export interface ExportManifest {
   extension?: object;
 }
 
+// https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---output-manifest
+export interface BulkSubmitStatusManifest {
+  submissionId: string;
+  manifestType?: string;
+  transactionTime: string;
+  requiresAccessToken: boolean;
+  outputFormat?: string;
+  outputOrganizedBy?: string;
+  outputOrganizedByDetail?: string;
+  output?: BulkSubmitStatusOutputFileItem[];
+  deleted?: BulkSubmitStatusFileItem[];
+  outcome?: BulkSubmitStatusOutcomeFileItem[];
+  link?: [{ relation: 'next'; url: string }];
+}
+
 export interface FileItem {
   url: string;
   extension?: object;
   type?: string; // may not be present when using organizeOutputBy
   continuesInFile?: string;
   count?: number;
+}
+
+interface BulkSubmitStatusFileItem extends FileItem {
+  extension?: never;
+  fileSize?: number;
+}
+
+interface BulkSubmitStatusOutputFileItem extends BulkSubmitStatusFileItem {
+  manifestUrl?: string;
+}
+
+interface BulkSubmitStatusOutcomeFileItem extends BulkSubmitStatusFileItem {
+  manifestUrl: string;
+  countSeverity?: { code: 'fatal' | 'error' | 'warning' | 'information' | 'success'; count: number }[];
 }
 
 export interface BulkImportStatus {
@@ -86,7 +115,7 @@ export async function updateSubmissionStatus(
   submissionId: string,
   code: 'completed' | 'stopped'
 ) {
-  const id = `${submitter.value}-${submissionId}`;
+  const id = createSubmissionHash(submitter, submissionId);
   logger.debug(`Updating status to "${code}" for ${id}`);
   const collection = db.collection('bulkSubmissionStatuses');
   await collection.findOneAndUpdate(
@@ -103,13 +132,12 @@ export async function updateSubmissionStatus(
 
 // Gets existing submission status
 export async function getBulkSubmissionStatus(
-  submitterValue: string,
+  submitter: fhir4.Identifier,
   submissionId: string
 ): Promise<BulkSubmissionStatus | undefined> {
-  const id = `${submitterValue}-${submissionId}`;
+  const id = createSubmissionHash(submitter, submissionId);
   logger.debug(`Searching database for bulkSubmissionStatus ${id}`);
-  const collection = db.collection('bulkSubmissionStatuses');
-  return (await collection.findOne({ id: id })) as unknown as BulkSubmissionStatus;
+  return getBulkSubmissionStatusById(id);
 }
 
 // Create new bulk submission status
@@ -119,7 +147,7 @@ export async function createBulkSubmissionStatus(
   submissionStatus?: fhir4.Coding
 ): Promise<BulkSubmissionStatus> {
   const data: BulkSubmissionStatus = {
-    id: `${submitter.value}-${submissionId}`,
+    id: createSubmissionHash(submitter, submissionId),
     submissionId,
     status: submissionStatus?.code ?? 'in-progress'
   };
