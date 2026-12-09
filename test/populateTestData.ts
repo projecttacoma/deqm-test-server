@@ -1,5 +1,6 @@
 //@ts-nocheck
 const { db, client } = require('../src/database/connection');
+const { createBulkSubmissionStatus } = require('../src/database/dbOperations');
 const testSubmissionStatuses = require('./fixtures/testSubmissionStatus.json');
 const testStatuses = require('./fixtures/testBulkStatus.json');
 const testNdjsonStatuses = require('./fixtures/testNdjsonStatus.json');
@@ -52,18 +53,23 @@ const testSetup = async testfixtureList => {
 };
 const bulkStatusSetup = async () => {
   await client.connect();
-  const submissions = testSubmissionStatuses.map(async status => {
-    await createTestResource(status, 'bulkSubmissionStatuses');
-  });
-  await Promise.all(submissions);
+  const submitter = { value: 'submitter' };
+  const submissions = await Promise.all(
+    testSubmissionStatuses.map(({ submissionId, status }) =>
+      createBulkSubmissionStatus(submitter, submissionId, { code: status })
+    )
+  );
+  const clientIds = new Map(submissions.map(({ submissionId, id }) => [submissionId, id]));
   const promises = testStatuses.map(async status => {
-    await createTestResource(status, 'bulkImportStatuses');
+    // Each fixture uses the submission ID as its manifest ID so file fixtures can use a stable path.
+    await createTestResource({ ...status, clientId: clientIds.get(status.id) }, 'bulkImportStatuses');
   });
   const ndjsonStatus = testNdjsonStatuses.map(async ndjsonStatus => {
     await createTestResource(ndjsonStatus, 'ndjsonStatuses');
   });
   await Promise.all(promises);
   await Promise.all(ndjsonStatus);
+  return clientIds;
 };
 
 const clientFileSetup = async () => {

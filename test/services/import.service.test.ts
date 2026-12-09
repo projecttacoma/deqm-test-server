@@ -9,6 +9,7 @@ const paramPastComplete = require('../fixtures/fhir-resources/parameters/paramPa
 const paramReplace = require('../fixtures/fhir-resources/parameters/paramReplace.json');
 const { SINGLE_AGENT_PROVENANCE } = require('../fixtures/provenanceFixtures');
 const { client } = require('../../src/database/connection');
+const { getBulkSubmissionStatus } = require('../../src/database/dbOperations');
 const { cleanUpDb, cleanUpTest } = require('../populateTestData');
 
 jest.mock('../../src/queue/importQueue', () => ({
@@ -22,6 +23,12 @@ const { importQueue } = require('../../src/queue/importQueue');
 
 let server;
 let job;
+
+function getSubmittedStatus({ parameter }) {
+  const { valueIdentifier } = parameter.find(p => p.name === 'submitter');
+  const { valueString } = parameter.find(p => p.name === 'submissionId');
+  return getBulkSubmissionStatus(valueIdentifier, valueString);
+}
 
 describe('Testing $bulk-submit', () => {
   beforeEach(async () => {
@@ -46,9 +53,10 @@ describe('Testing $bulk-submit', () => {
       .set('x-provenance', JSON.stringify(SINGLE_AGENT_PROVENANCE))
       .expect(200);
 
+    const submission = await getSubmittedStatus(paramOneInput);
     expect(importQueue.createJob).toHaveBeenCalledTimes(1);
     expect(importQueue.createJob).toHaveBeenCalledWith({
-      submissionClientId: 'ExampleSubmitterValue-Submission1',
+      submissionClientId: submission.id,
       manifestUrl: 'http://www.exampleFHIRServer.com/bulkstatus/5b19c9e9-06c3-4a53-a5c7-c73366173773',
       providerBaseUrl: 'http://www.exampleFHIRServer.com',
       replacesManifestUrl: undefined
@@ -64,9 +72,10 @@ describe('Testing $bulk-submit', () => {
       .set('content-type', 'application/json+fhir')
       .set('x-provenance', JSON.stringify(SINGLE_AGENT_PROVENANCE))
       .expect(200);
+    const submission = await getSubmittedStatus(paramReplace);
     expect(importQueue.createJob).toHaveBeenCalledTimes(1);
     expect(importQueue.createJob).toHaveBeenCalledWith({
-      submissionClientId: 'ExampleSubmitterValue-Submission1',
+      submissionClientId: submission.id,
       manifestUrl: 'http://www.exampleFHIRServer.com/bulkstatus/updated',
       providerBaseUrl: 'http://www.exampleFHIRServer.com',
       replacesManifestUrl: 'http://www.exampleFHIRServer.com/bulkstatus/toReplace'

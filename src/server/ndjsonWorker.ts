@@ -7,7 +7,7 @@ const {
   updateResource,
   pushBulkFailedOutcomes,
   createNdjsonStatus,
-  updateNdjsonFailedOutcomes,
+  updateNdjsonOutcomes,
   addNdjsonSuccessfulResource,
   deleteAllNdjsonSuccessfulResources
 } = require('../database/dbOperations');
@@ -137,8 +137,8 @@ ndjsonWorker.process(async job => {
   });
   const successCount = successfulOutcomes.length;
 
-  // keep track of failed outcomes for individual ndjson files
-  await updateNdjsonFailedOutcomes(clientId, fileUrl, outcomeData, successCount);
+  // keep track of failed outcomes and success count for individual ndjson files
+  await updateNdjsonOutcomes(clientId, fileUrl, outcomeData, successCount);
 
   await pushBulkFailedOutcomes(clientId, outcomeData);
 

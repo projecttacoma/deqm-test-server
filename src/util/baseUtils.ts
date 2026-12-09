@@ -51,7 +51,17 @@ export function getCurrentInstant() {
 }
 
 /**
- * Creates a hash hex value from clientId (submitter-submissionId) and manifestUrl
+ * Creates a hash hex value from the submitter Identifier and submissionId
+ * @returns {string} hash hex that can be used to uniquely identify a submission
+ */
+export function createSubmissionHash(submitter: fhir4.Identifier, submissionId: string): string {
+  const hash = crypto.createHash('sha256');
+  hash.update(`${submitter.system}:${submitter.value}-${submissionId}`, 'utf8');
+  return hash.digest('hex');
+}
+
+/**
+ * Creates a hash hex value from the submission clientId and manifestUrl
  * @returns {string} hash hex that can be used to uniquely identify a manifest for import
  */
 export function createManifestHash(clientId: string, manifestUrl: string) {

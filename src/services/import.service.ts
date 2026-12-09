@@ -54,7 +54,7 @@ async function bulkImport(req: any, res: any) {
     throw new BadRequestError('Request must include a fhirBaseUrl parameter.');
   }
 
-  let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter.value, submissionId);
+  let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
   if (bulkSubmissionStatus?.status === 'stopped' || bulkSubmissionStatus?.status === 'completed') {
     throw new BadRequestError(
       `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`

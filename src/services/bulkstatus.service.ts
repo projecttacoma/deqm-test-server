@@ -1,5 +1,5 @@
 import {
-  ExportManifest,
+  BulkSubmitStatusManifest,
   getBulkImportStatuses,
   getBulkSubmissionStatusById,
   getNdjsonFileStatus
@@ -33,16 +33,12 @@ export async function checkBulkStatus(req: any, res: any) {
     (submissionStatus?.status === 'completed' || submissionStatus?.status === 'stopped') &&
     !bulkStatuses.some(bs => bs.status === 'In Progress')
   ) {
-    // We need to build the export manifest with a TS type that we define since it is not a
-    // FHIR resource. See https://build.fhir.org/ig/HL7/bulk-data/export.html#response---output-manifest
-    const exportManifest: ExportManifest & { submissionId: string } = {
+    // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---output-manifest
+    const statusManifest: BulkSubmitStatusManifest = {
       submissionId: submissionStatus.submissionId,
       transactionTime: new Date() as unknown as string,
-      request: `${req.protocol}://${req.hostname}${req.originalUrl}`,
       requiresAccessToken: false,
-      extension: { submissionId: submissionStatus.submissionId },
-      output: [],
-      error: []
+      output: []
     };
     // Bulk Submit Draft IG - "the Data Recipient SHALL return an export manifest and
     // a HTTP status of 200"
@@ -70,10 +66,9 @@ export async function checkBulkStatus(req: any, res: any) {
         ];
 
         writeToFile(operationOutcomeOutput, bulkStatus.id, false);
-        exportManifest.error.push({
-          extension: {
-            manifestUrl: bulkStatus.manifestUrl
-          },
+        statusManifest.outcome ||= [];
+        statusManifest.outcome.push({
+          manifestUrl: bulkStatus.manifestUrl,
           url: `${urlBase}errors.ndjson`
         });
       } else if (bulkStatus.status === 'Completed') {
@@ -142,28 +137,24 @@ export async function checkBulkStatus(req: any, res: any) {
           writeToFile(operationOutcomesOutput, bulkStatus.id, false);
 
           // add an entry to the error array on the export manifest
-          exportManifest.error.push({
-            extension: {
-              manifestUrl: bulkStatus.manifestUrl
-            },
+          statusManifest.outcome ||= [];
+          statusManifest.outcome.push({
+            manifestUrl: bulkStatus.manifestUrl,
             url: `${urlBase}errors.ndjson`
           });
-        } else {
+        } else if (operationOutcomesOutput.length > 0) {
           writeToFile(operationOutcomesOutput, bulkStatus.id, true);
-          // From the Bulk Submit Draft IG: "If there are resources to return,
-          // the Data Recipient SHALL populate the `output` section of the
-          // manifest with one or more files that contain FHIR resources."
-          exportManifest.error.push({
-            extension: {
-              manifestUrl: bulkStatus.manifestUrl
-            },
+          // Successful OperationOutcomes belong in "outcome", not "output"
+          statusManifest.outcome ||= [];
+          statusManifest.outcome.push({
+            manifestUrl: bulkStatus.manifestUrl,
             url: `${urlBase}output.ndjson`
           });
         }
       }
     }
 
-    return exportManifest;
+    return statusManifest;
   } else {
     // Bulk Submit Draft IG: "The Data Recipient MAY return a partial export manifest and a
     // HTTP status of 202 while the submission is incomplete or being processed"

@@ -27,17 +27,11 @@ export async function bulkSubmitStatus(req: any, res: any) {
     );
   }
 
-  const clientId = `${submitter.value}-${submissionId}`;
-
-  logger.debug(`Retrieving submission status entry for client: ${clientId}`);
-  const submissionStatus = await getBulkSubmissionStatus(submitter.value, submissionId);
-
+  const submissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
   if (!submissionStatus) {
-    logger.debug(`Unable to find submission status for client: ${clientId}`);
-
-    throw new NotFoundError(`Could not find submission request with id: ${clientId}`);
+    throw new NotFoundError(`Could not find submission request with id: ${submissionId}`);
   }
-
+  const clientId = submissionStatus.id;
   logger.debug(
     `Retrieved the following submission status entry for client: ${clientId}. ${JSON.stringify(submissionStatus)}`
   );
