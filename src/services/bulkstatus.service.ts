@@ -1,3 +1,4 @@
+import { mkdtemp, rename, rm, writeFile } from 'fs/promises';
 import {
   BulkSubmitStatusManifest,
   getBulkImportStatuses,
@@ -65,7 +66,7 @@ export async function checkBulkStatus(req: any, res: any) {
           }
         ];
 
-        writeToFile(operationOutcomeOutput, bulkStatus.id, false);
+        await writeToFile(operationOutcomeOutput, bulkStatus.id, false);
         statusManifest.outcome ||= [];
         statusManifest.outcome.push({
           manifestUrl: bulkStatus.manifestUrl,
@@ -134,7 +135,7 @@ export async function checkBulkStatus(req: any, res: any) {
           logger.debug('bulkStatus entry contains failed outcomes');
 
           // write array of OperationOutcomes to an ndjson file
-          writeToFile(operationOutcomesOutput, bulkStatus.id, false);
+          await writeToFile(operationOutcomesOutput, bulkStatus.id, false);
 
           // add an entry to the error array on the export manifest
           statusManifest.outcome ||= [];
@@ -143,7 +144,7 @@ export async function checkBulkStatus(req: any, res: any) {
             url: `${urlBase}errors.ndjson`
           });
         } else if (operationOutcomesOutput.length > 0) {
-          writeToFile(operationOutcomesOutput, bulkStatus.id, true);
+          await writeToFile(operationOutcomesOutput, bulkStatus.id, true);
           // Successful OperationOutcomes belong in "outcome", not "output"
           statusManifest.outcome ||= [];
           statusManifest.outcome.push({
@@ -191,17 +192,21 @@ export async function checkBulkStatus(req: any, res: any) {
   }
 }
 
-const writeToFile = function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
+const writeToFile = async function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
   const dirpath = './tmp/' + clientId;
   fs.mkdirSync(dirpath, { recursive: true });
-  const filename = success ? path.join(dirpath, 'output.ndjson') : path.join(dirpath, 'errors.ndjson');
+  const filename = success ? 'output.ndjson' : 'errors.ndjson';
 
-  let lineCount = 0;
-  if (operationOutcomes.length > 0) {
-    const stream = fs.createWriteStream(filename, { flags: 'a' });
-    operationOutcomes.forEach(oo => {
-      stream.write((++lineCount === 1 ? '' : '\r\n') + JSON.stringify(oo));
-    });
-    stream.end();
-  } else return;
+  // write to a temporary file and rename after completion to ensure readers always see a consistent file
+  // IMPORTANT: this requires that writeToFile will only be called once per {clientId, success} per invocation of checkBulkStatus,
+  // otherwise it will overwrite the file on each subsequent call
+  const temporaryDirectory = await mkdtemp(path.join(dirpath, '.outcomes-'));
+  try {
+    const temporaryFile = path.join(temporaryDirectory, filename);
+    const fileContent = operationOutcomes.map(oo => JSON.stringify(oo)).join('\r\n');
+    await writeFile(temporaryFile, fileContent);
+    await rename(temporaryFile, path.join(dirpath, filename));
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 };
