@@ -106,7 +106,9 @@ export interface BulkImportStatus {
 export interface BulkSubmissionStatus {
   id: string;
   submissionId: string;
-  status: string;
+  status: string; // the most recent state as provided by the Data Provider
+  finalized: boolean; // false until Data Provider indicates complete submission, then all files loaded, then any processing complete
+  finalManifest?: BulkSubmitStatusManifest;
 }
 
 // Halts all further incoming requests and signals that all requests have been received (so that status responses can finish)
@@ -149,7 +151,8 @@ export async function createBulkSubmissionStatus(
   const data: BulkSubmissionStatus = {
     id: createSubmissionHash(submitter, submissionId),
     submissionId,
-    status: submissionStatus?.code ?? 'in-progress'
+    status: submissionStatus?.code ?? 'in-progress',
+    finalized: false
   };
 
   const collection = db.collection('bulkSubmissionStatuses');
@@ -159,6 +162,19 @@ export async function createBulkSubmissionStatus(
   await collection.insertOne(data as Document);
 
   return data;
+}
+
+export async function finalizeBulkSubmission(id: string, finalManifest: BulkSubmitStatusManifest) {
+  const collection = db.collection('bulkSubmissionStatuses');
+  await collection.findOneAndUpdate(
+    { id },
+    {
+      $set: {
+        finalized: true,
+        finalManifest
+      }
+    }
+  );
 }
 
 /**

@@ -20,11 +20,12 @@ import FHIRClient from '../util/fhirClient';
 import { createManifestHash } from '../util/baseUtils';
 import { BadRequestError } from '../util/errorUtils';
 import { deleteQueue } from '../queue/deleteQueue';
+import { maybeFinalizeBulkSubmission } from '../services/bulkstatus.service';
 
 logger.info(`import-worker-${process.pid}: Import Worker Started!`);
 interface ImportJobData {
   submissionClientId: string;
-  manifestUrl: string;
+  manifestUrl?: string; 
   providerBaseUrl: string;
   replacesManifestUrl?: string;
 }
@@ -40,16 +41,20 @@ const importQueue = new Queue<ImportJobData>('import', {
 
 importQueue.process(async job => {
   const { submissionClientId, manifestUrl } = job.data;
-  const manifestEntry = createManifestHash(submissionClientId, manifestUrl);
-
-  try {
-    return await processManifest(job, manifestEntry);
-  } catch (error) {
-    if (job.options.retries === 0) {
-      await failBulkImportRequest(manifestEntry, error instanceof Error ? error : new Error(String(error)));
+  if (manifestUrl != null) {
+    const manifestEntry = createManifestHash(submissionClientId, manifestUrl);
+    try {
+      await processManifest(job, manifestEntry);
+    } catch (error) {
+      if (job.options.retries === 0) {
+        await failBulkImportRequest(manifestEntry, error instanceof Error ? error : new Error(String(error)));
+      }
+      throw error;
     }
-    throw error;
   }
+
+  await maybeFinalizeBulkSubmission(submissionClientId);
+  return true;
 });
 
 async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
@@ -58,6 +63,11 @@ async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
   }
 
   const { submissionClientId, manifestUrl, providerBaseUrl, replacesManifestUrl } = job.data;
+
+  if (manifestUrl == null) {
+    // Shouldn't have entered this function in the first place; just for type-safety
+    return;
+  }
 
   // Jobs queued before the submit handler created pending rows still need a row.
   if (!(await getBulkImportStatus(manifestEntry))) {
@@ -113,8 +123,6 @@ async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
     manifestEntry,
     ndjsonJobs.map(ndjsonJob => ndjsonJob.id)
   );
-
-  return true;
 }
 
 async function stopJobs(jobInformation: { importJobIds: string[]; ndjsonJobIds: string[] }) {
