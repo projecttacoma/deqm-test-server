@@ -192,20 +192,23 @@ export async function checkBulkStatus(req: any, res: any) {
   }
 }
 
+// IMPORTANT: writeToFile must only be called once per {clientId, success} per invocation of checkBulkStatus
 const writeToFile = async function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
   const dirpath = './tmp/' + clientId;
-  fs.mkdirSync(dirpath, { recursive: true });
   const filename = success ? 'output.ndjson' : 'errors.ndjson';
-
+  const filepath = path.join(dirpath, filename);
+  if (fs.existsSync(filepath)) {
+    // the file already exists, so don't write it again. the content can't change at this point since the import is completed
+    return;
+  }
+  fs.mkdirSync(dirpath, { recursive: true });
   // write to a temporary file and rename after completion to ensure readers always see a consistent file
-  // IMPORTANT: this requires that writeToFile will only be called once per {clientId, success} per invocation of checkBulkStatus,
-  // otherwise it will overwrite the file on each subsequent call
   const temporaryDirectory = await mkdtemp(path.join(dirpath, '.outcomes-'));
   try {
     const temporaryFile = path.join(temporaryDirectory, filename);
     const fileContent = operationOutcomes.map(oo => JSON.stringify(oo)).join('\r\n');
     await writeFile(temporaryFile, fileContent);
-    await rename(temporaryFile, path.join(dirpath, filename));
+    await rename(temporaryFile, filepath);
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });
   }
