@@ -8,6 +8,7 @@ import {
 import { importQueue } from '../queue/importQueue';
 import logger from '../server/logger';
 import { BadRequestError } from '../util/errorUtils';
+import { maybeFinalizeBulkSubmission } from './bulkstatus.service';
 
 /**
  * Executes an import of all the resources on the passed in server.
@@ -39,11 +40,23 @@ async function bulkImport(req: any, res: any) {
   if (!submissionId) {
     throw new BadRequestError('Request must include a submissionId parameter.');
   }
+
+  let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
+  if (bulkSubmissionStatus?.status === 'stopped' || bulkSubmissionStatus?.status === 'completed') {
+    throw new BadRequestError(
+      `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`
+    );
+  }
+
   if (!manifestUrl) {
-    if (submissionStatus?.code && (submissionStatus.code === 'completed' || submissionStatus.code === 'stopped')) {
+    if (submissionStatus?.code === 'completed' || submissionStatus?.code === 'stopped') {
       await updateSubmissionStatus(submitter, submissionId, submissionStatus.code);
 
-      // exit early because there is no manifest to process
+      // enqueue a "finalization" job to perform any needed processing (if the data has already been loaded)
+      if (submissionStatus.code === 'completed' && bulkSubmissionStatus != null) {
+        await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
+      }
+
       res.status(200);
       return;
     } else {
@@ -52,13 +65,6 @@ async function bulkImport(req: any, res: any) {
   }
   if (!baseUrl) {
     throw new BadRequestError('Request must include a fhirBaseUrl parameter.');
-  }
-
-  let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
-  if (bulkSubmissionStatus?.status === 'stopped' || bulkSubmissionStatus?.status === 'completed') {
-    throw new BadRequestError(
-      `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`
-    );
   }
 
   const requestedStatus = submissionStatus?.code;
@@ -91,6 +97,9 @@ async function bulkImport(req: any, res: any) {
 
   if (closesSubmission) {
     await updateSubmissionStatus(submitter, submissionId, requestedStatus);
+    if (requestedStatus === 'completed') {
+      await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
+    }
   }
 
   logger.debug(`Queued manifest retrieval job ${createdJob.id} for ${manifestUrl}`);

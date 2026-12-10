@@ -1,9 +1,10 @@
 //@ts-nocheck
 const axios = require('axios');
 import logger from './server/logger';
+import { maybeFinalizeBulkSubmission } from './services/bulkstatus.service';
 const express = require('express');
 const mongoUtil = require('./database/connection');
-const { decrementBulkFileCount, updateSuccessfulImportCount } = require('./database/dbOperations');
+const { decrementBulkFileCount, getBulkImportStatus, updateSuccessfulImportCount } = require('./database/dbOperations');
 const { buildConfig } = require('./config/profileConfig');
 const { initialize } = require('./server/server');
 const childProcess = require('child_process');
@@ -56,6 +57,10 @@ ndjsonQueue.on('job succeeded', async (jobId, result) => {
     try {
       await decrementBulkFileCount(result.clientId, result.resourceCount);
       await updateSuccessfulImportCount(result.clientId, result.successCount);
+      const importStatus = await getBulkImportStatus(result.clientId);
+      if (importStatus?.status === 'Completed' && !importStatus.cancelled) {
+        await maybeFinalizeBulkSubmission(importStatus.clientId);
+      }
     } catch (e) {
       logger.info(`Error processing ndjson-worker message: ${e.message}`);
     }
