@@ -1,5 +1,4 @@
-//@ts-nocheck
-const env = require('dotenv');
+import env from 'dotenv';
 
 if (process.env.NODE_ENV === 'test') {
   env.config({ path: './.env.test' });

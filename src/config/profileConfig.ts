@@ -1,6 +1,5 @@
-//@ts-nocheck
-const { constants } = require('@projecttacoma/node-fhir-server-core');
-const path = require('path');
+import { constants } from '@projecttacoma/node-fhir-server-core';
+import path from 'node:path';
 import supportedResources from '../server/supportedResources';
 const { buildServiceModule } = require('../services/base.service');
 
@@ -18,6 +17,7 @@ const buildConfig = () => {
   supportedResources.forEach(resourceType => {
     switch (resourceType) {
       case 'Patient':
+        // @ts-expect-error
         config.profiles['Patient'] = {
           service: path.resolve(__dirname, '..', 'services', 'patient.service'),
           versions: [VERSIONS['4_0_1']],
@@ -50,6 +50,7 @@ const buildConfig = () => {
         };
         break;
       case 'Measure':
+        // @ts-expect-error
         config.profiles['Measure'] = {
           service: path.resolve(__dirname, '..', 'services', 'measure.service'),
           versions: [VERSIONS['4_0_1']],
@@ -106,6 +107,7 @@ const buildConfig = () => {
         };
         break;
       default:
+        // @ts-expect-error
         config.profiles[resourceType] = {
           service: buildServiceModule(resourceType),
           versions: [VERSIONS['4_0_1']]
