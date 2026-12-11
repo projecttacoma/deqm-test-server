@@ -25,7 +25,7 @@ import { maybeFinalizeBulkSubmission } from '../services/bulkstatus.service';
 logger.info(`import-worker-${process.pid}: Import Worker Started!`);
 interface ImportJobData {
   submissionClientId: string;
-  manifestUrl?: string; 
+  manifestUrl?: string;
   providerBaseUrl: string;
   replacesManifestUrl?: string;
 }

@@ -164,15 +164,33 @@ export async function createBulkSubmissionStatus(
   return data;
 }
 
+export async function claimBulkSubmissionFinalization(id: string) {
+  // this is intended to be an "atomic" update so even if two workers theoretically try to claim it,
+  // the database will only allow one to complete
+  const result = await db.collection('bulkSubmissionStatuses').updateOne(
+    {
+      id,
+      status: { $in: ['completed', 'stopped'] },
+      finalized: { $ne: true },
+      finalManifest: { $exists: false },
+      finalizing: { $ne: true }
+    },
+    { $set: { finalizing: true } }
+  );
+
+  return result.modifiedCount === 1;
+}
+
 export async function finalizeBulkSubmission(id: string, finalManifest: BulkSubmitStatusManifest) {
   const collection = db.collection('bulkSubmissionStatuses');
   await collection.findOneAndUpdate(
-    { id },
+    { id, finalizing: true },
     {
       $set: {
         finalized: true,
         finalManifest
-      }
+      },
+      $unset: { finalizing: '' }
     }
   );
 }

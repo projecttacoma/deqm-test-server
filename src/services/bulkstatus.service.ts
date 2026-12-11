@@ -1,7 +1,8 @@
+import { mkdtemp, rename, rm, writeFile } from 'fs/promises';
 import {
   BulkImportStatus,
-  BulkSubmissionStatus,
   BulkSubmitStatusManifest,
+  claimBulkSubmissionFinalization,
   finalizeBulkSubmission,
   getBulkImportStatuses,
   getBulkSubmissionStatusById,
@@ -30,8 +31,8 @@ export async function checkBulkStatus(req: any, res: any) {
     // a HTTP status of 200"
     res.status(200);
     return submissionStatus.finalManifest;
-  } 
-  
+  }
+
   if (bulkStatuses.length === 0 || bulkStatuses.some(bs => bs.status === 'In Progress' && !bs.importManifest)) {
     res.status(202);
     res.set('Retry-After', '1');
@@ -74,10 +75,13 @@ export async function checkBulkStatus(req: any, res: any) {
   logger.debug(`Calculating submission percent complete for clientId: ${clientId}`);
   res.set('X-Progress', `${((complete / total) * 100).toFixed(2)}% Done`);
   res.set('Retry-After', 120);
-  
 }
 
-const populateManifest = async (statusManifest: BulkSubmitStatusManifest, bulkStatuses: BulkImportStatus[], fileBaseUrl: string) => {
+const writeOutcomesAndPopulateManifest = async (
+  statusManifest: BulkSubmitStatusManifest,
+  bulkStatuses: BulkImportStatus[],
+  fileBaseUrl: string
+) => {
   let anyFailed = false;
 
   for (const bulkStatus of bulkStatuses) {
@@ -193,12 +197,12 @@ const populateManifest = async (statusManifest: BulkSubmitStatusManifest, bulkSt
   }
 
   return anyFailed;
-}
+};
 
 export const maybeFinalizeBulkSubmission = async (submissionClientId: string) => {
   try {
     const job = bulkSubmitFinalizationQueue.createJob({ submissionClientId });
-    
+
     // TODO: these values copied from elsewhere. do they make sense?
     job.retries(30);
     job.backoff('fixed', 1000);
@@ -206,21 +210,25 @@ export const maybeFinalizeBulkSubmission = async (submissionClientId: string) =>
     const createdJob = await job.save();
     return createdJob.id;
   } catch (e) {
-    logger.error(`maybeFinalizeBulkSubmission failed for submissionClientId: ${submissionClientId}`, e)
+    logger.error(`maybeFinalizeBulkSubmission failed for submissionClientId: ${submissionClientId}`, e);
     // Ensure this function never throws, so that this action never causes a prior step in the sequence to fail.
     // This keeps the error handling a little simpler.
     // Just in case this was a transient error somehow, we'll also call this when the polling URL is hit if it's in an inconsistent state.
     return null;
   }
-}
-
+};
 
 export async function processDataIfFinalized(submissionClientId: string) {
   const submission = await getBulkSubmissionStatusById(submissionClientId);
   if (!submission) {
-    throw new Error() // TODO, somehow got here without a submission existing
+    throw new Error(); // TODO, somehow got here without a submission existing
   }
-  if (submission.status !== 'completed' && submission.status !== 'stopped') { // TODO: should stopped be here?
+  if (submission.finalized || submission.finalManifest) {
+    // already finalized somewhere else, don't do it again
+    return;
+  }
+  if (submission.status !== 'completed' && submission.status !== 'stopped') {
+    // TODO: should stopped be here?
     return;
   }
 
@@ -229,7 +237,12 @@ export async function processDataIfFinalized(submissionClientId: string) {
     return;
   }
 
-  // TODO: Claim finalization and publish the outcome files and manifest.
+  // claim the submission for finalization. if theoretically two concurrent workers try to finalize the same thing, this only allows one through
+  if (!(await claimBulkSubmissionFinalization(submissionClientId))) {
+    return;
+  }
+  // TODO: consider a "release claim" if an exception happens anywhere in this function
+
   logger.debug(`Submission ${submissionClientId} is ready for finalization`);
 
   // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---output-manifest
@@ -239,8 +252,8 @@ export async function processDataIfFinalized(submissionClientId: string) {
     requiresAccessToken: false,
     output: []
   };
-  
-  const anyErrors = await populateManifest(finalManifest, imports, `${process.env.BASE_URL}/4_0_1/file`); // TODO file url used to use req.params.base_version
+
+  const anyErrors = await writeOutcomesAndPopulateManifest(finalManifest, imports, `${process.env.BASE_URL}/4_0_1/file`); // TODO file url used to use req.params.base_version
 
   if (!anyErrors) {
     // TODO: if the submission meets relevant criteria, this is where additional processing might go
@@ -250,17 +263,23 @@ export async function processDataIfFinalized(submissionClientId: string) {
   await finalizeBulkSubmission(submissionClientId, finalManifest);
 }
 
-const writeToFile = function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
+const writeToFile = async function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
   const dirpath = './tmp/' + clientId;
+  const filename = success ? 'output.ndjson' : 'errors.ndjson';
+  const filepath = path.join(dirpath, filename);
+  if (fs.existsSync(filepath)) {
+    // the file already exists, so don't write it again. the content can't change at this point since the import is completed
+    return;
+  }
   fs.mkdirSync(dirpath, { recursive: true });
-  const filename = success ? path.join(dirpath, 'output.ndjson') : path.join(dirpath, 'errors.ndjson');
-
-  let lineCount = 0;
-  if (operationOutcomes.length > 0) {
-    const stream = fs.createWriteStream(filename, { flags: 'a' });
-    operationOutcomes.forEach(oo => {
-      stream.write((++lineCount === 1 ? '' : '\r\n') + JSON.stringify(oo));
-    });
-    stream.end();
-  };
+  // write to a temporary file and rename after completion to ensure readers always see a consistent file
+  const temporaryDirectory = await mkdtemp(path.join(dirpath, '.outcomes-'));
+  try {
+    const temporaryFile = path.join(temporaryDirectory, filename);
+    const fileContent = operationOutcomes.map(oo => JSON.stringify(oo)).join('\r\n');
+    await writeFile(temporaryFile, fileContent);
+    await rename(temporaryFile, filepath);
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 };
