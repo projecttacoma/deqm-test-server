@@ -10,6 +10,7 @@ import { deleteQueue } from '../src/queue/deleteQueue';
 import { collectDataQueue } from '../src/queue/collectDataQueue';
 const { execQueue } = require('../src/queue/execQueue');
 import ndjsonQueue from '../src/queue/ndjsonProcessQueue';
+import { bulkSubmitFinalizationQueue } from '../src/queue/bulkSubmitFinalizationQueue';
 import { closeRedisConnection } from '../src/server/redisClient';
 const fs = require('fs');
 
@@ -40,6 +41,7 @@ async function cleanUpTest() {
   await execQueue.close();
   await deleteQueue.close();
   await collectDataQueue.close();
+  await bulkSubmitFinalizationQueue.close();
   await closeRedisConnection();
 }
 

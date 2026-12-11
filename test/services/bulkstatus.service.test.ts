@@ -3,6 +3,7 @@ const supertest = require('supertest');
 const { bulkStatusSetup, cleanUpTest } = require('../populateTestData');
 const { buildConfig } = require('../../src/config/profileConfig');
 const { initialize } = require('../../src/server/server');
+const { processDataIfFinalized } = require('../../src/services/bulkstatus.service');
 
 let server;
 let clientIds;
@@ -12,6 +13,11 @@ describe('bulkstatus.service', () => {
     const config = buildConfig();
     server = initialize(config);
     clientIds = await bulkStatusSetup();
+
+    // generate the final manifest "live" for the ones that are completed
+    for (const id of clientIds.keys()) {
+      await processDataIfFinalized(clientIds.get(id));
+    }
   });
 
   describe('checkBulkStatus logic', () => {
@@ -42,6 +48,23 @@ describe('bulkstatus.service', () => {
       expect(response.body.outcome[0].url).toBeDefined();
       const ndjsonResponse = await supertest(server.app).get('/4_0_1/file/COMPLETED_REQUEST/output.ndjson').expect(200);
       expect(ndjsonResponse.text.includes('informational')).toBeTruthy();
+    });
+
+    it('returns the same file every time the poll url is hit', async () => {
+      const request = supertest(server.app);
+      const statusPath = `/4_0_1/bulkstatus/${clientIds.get('COMPLETED_REQUEST')}`;
+      const filePath = '/4_0_1/file/COMPLETED_REQUEST/output.ndjson';
+
+      await request.get(statusPath).expect(200);
+      const initialFile = await request.get(filePath).expect(200);
+      const outcomes = initialFile.text.split('\r\n').map(line => JSON.parse(line));
+      expect(outcomes).toHaveLength(2);
+
+      for (let i = 0; i < 3; i++) {
+        await request.get(statusPath).expect(200);
+        const updatedFile = await request.get(filePath).expect(200);
+        expect(updatedFile.text).toBe(initialFile.text);
+      }
     });
 
     it('returns 200 status and populated errors.ndjson when $bulk-submit failed', async () => {
