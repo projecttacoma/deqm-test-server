@@ -44,6 +44,23 @@ describe('bulkstatus.service', () => {
       expect(ndjsonResponse.text.includes('informational')).toBeTruthy();
     });
 
+    it('returns the same file every time the poll url is hit', async () => {
+      const request = supertest(server.app);
+      const statusPath = `/4_0_1/bulkstatus/${clientIds.get('COMPLETED_REQUEST')}`;
+      const filePath = '/4_0_1/file/COMPLETED_REQUEST/output.ndjson';
+
+      await request.get(statusPath).expect(200);
+      const initialFile = await request.get(filePath).expect(200);
+      const outcomes = initialFile.text.split('\r\n').map(line => JSON.parse(line));
+      expect(outcomes).toHaveLength(2);
+
+      for (let i = 0; i < 3; i++) {
+        await request.get(statusPath).expect(200);
+        const updatedFile = await request.get(filePath).expect(200);
+        expect(updatedFile.text).toBe(initialFile.text);
+      }
+    });
+
     it('returns 200 status and populated errors.ndjson when $bulk-submit failed', async () => {
       const response = await supertest(server.app)
         .get(`/4_0_1/bulkstatus/${clientIds.get('ERROR_REQUEST')}`)
