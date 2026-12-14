@@ -78,6 +78,11 @@ async function bulkImport(req: any, res: any) {
     );
   }
 
+  // TODO: Two rapidfire requests for the same submission could result in an inconsistent state. Consider the sequence:
+  // 1. First request comes in, status: in-progress with a manifest url. It makes it to here when
+  // 2. Next request comes in, status: complete with no new manifest. It tries to finalize the submission above.
+  // 3. The finalize job starts and sees no in-progress imports, all before this pending bulk import request gets processed.
+  // This sequence is extremely unlikely but theoretically possible. Consider a mutex.
   const manifestId = await addPendingBulkImportRequest(bulkSubmissionStatus.id, manifestUrl, baseUrl);
 
   const job = importQueue.createJob({
