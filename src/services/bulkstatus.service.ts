@@ -253,7 +253,11 @@ export async function processDataIfFinalized(submissionClientId: string) {
     output: []
   };
 
-  const anyErrors = await writeOutcomesAndPopulateManifest(finalManifest, imports, `${process.env.BASE_URL}/4_0_1/file`); // TODO file url used to use req.params.base_version
+  const anyErrors = await writeOutcomesAndPopulateManifest(
+    finalManifest,
+    imports,
+    `${process.env.BASE_URL}/4_0_1/file` // TODO file url used to use req.params.base_version
+  );
 
   if (!anyErrors) {
     // TODO: if the submission meets relevant criteria, this is where additional processing might go

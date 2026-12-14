@@ -1,7 +1,6 @@
 import Queue from 'bee-queue';
 import '../config/envConfig';
 import { client } from '../database/connection';
-import { bulkSubmitFinalizationQueue } from '../queue/bulkSubmitFinalizationQueue';
 import type { BulkSubmitFinalizationJobData } from '../queue/bulkSubmitFinalizationQueue';
 import logger from './logger';
 import { processDataIfFinalized } from '../services/bulkstatus.service';
