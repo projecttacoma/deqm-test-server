@@ -74,7 +74,8 @@ async function bulkImport(req: any, res: any) {
     bulkSubmissionStatus = await createBulkSubmissionStatus(
       submitter,
       submissionId,
-      closesSubmission ? undefined : submissionStatus
+      closesSubmission ? undefined : submissionStatus,
+      req.params.base_version
     );
   }
 

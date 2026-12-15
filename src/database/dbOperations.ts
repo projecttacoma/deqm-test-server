@@ -106,6 +106,7 @@ export interface BulkImportStatus {
 export interface BulkSubmissionStatus {
   id: string;
   submissionId: string;
+  fhirVersion: string; // aligns to `baseVersion` url parameter
   status: string; // the most recent state as provided by the Data Provider
   finalized: boolean; // false until Data Provider indicates complete submission, then all files loaded, then any processing complete
   finalManifest?: BulkSubmitStatusManifest;
@@ -146,13 +147,15 @@ export async function getBulkSubmissionStatus(
 export async function createBulkSubmissionStatus(
   submitter: fhir4.Identifier,
   submissionId: string,
-  submissionStatus?: fhir4.Coding
+  submissionStatus: fhir4.Coding | undefined,
+  fhirVersion: string
 ): Promise<BulkSubmissionStatus> {
   const data: BulkSubmissionStatus = {
     id: createSubmissionHash(submitter, submissionId),
     submissionId,
     status: submissionStatus?.code ?? 'in-progress',
-    finalized: false
+    finalized: false,
+    fhirVersion
   };
 
   const collection = db.collection('bulkSubmissionStatuses');
