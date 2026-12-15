@@ -223,7 +223,9 @@ export async function processDataIfFinalized(submissionClientId: string) {
   const submission = await getBulkSubmissionStatusById(submissionClientId);
   if (!submission) {
     // this shouldn't be possible, so this is mostly for type-safety
-    throw new Error(`processDataIfFinalized called with submissionClientId: ${submissionClientId} but no submission exists`);
+    throw new Error(
+      `processDataIfFinalized called with submissionClientId: ${submissionClientId} but no submission exists`
+    );
   }
   if (
     submission.finalized ||
