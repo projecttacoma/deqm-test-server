@@ -1,9 +1,10 @@
 //@ts-nocheck
 const axios = require('axios');
 import logger from './server/logger';
+import { maybeFinalizeBulkSubmission } from './services/bulkstatus.service';
 const express = require('express');
 const mongoUtil = require('./database/connection');
-const { decrementBulkFileCount, updateSuccessfulImportCount } = require('./database/dbOperations');
+const { decrementBulkFileCount, getBulkImportStatus, updateSuccessfulImportCount } = require('./database/dbOperations');
 const { buildConfig } = require('./config/profileConfig');
 const { initialize } = require('./server/server');
 const childProcess = require('child_process');
@@ -25,7 +26,8 @@ const workerTotal =
   parseInt(process.env.NDJSON_WORKERS) +
   parseInt(process.env.EXEC_WORKERS) +
   parseInt(process.env.DELETE_WORKERS) +
-  parseInt(process.env.COLLECT_DATA_WORKERS);
+  parseInt(process.env.COLLECT_DATA_WORKERS) +
+  parseInt(process.env.BULK_SUBMIT_FINALIZATION_WORKERS);
 
 if (workerTotal > os.cpus().length) {
   logger.warn(`WARNING: Requested to start ${workerTotal} workers with only ${os.cpus().length} available cpus`);
@@ -49,6 +51,11 @@ for (let i = 0; i < process.env.DELETE_WORKERS; i++) {
 for (let i = 0; i < process.env.COLLECT_DATA_WORKERS; i++) {
   workerProcesses.push(childProcess.fork(path.resolve(__dirname, 'server', 'collectDataWorker')));
 }
+
+for (let i = 0; i < process.env.BULK_SUBMIT_FINALIZATION_WORKERS; i++) {
+  workerProcesses.push(childProcess.fork(path.resolve(__dirname, 'server', 'bulkSubmitFinalizationWorker')));
+}
+
 // Database updates need to happen from the main process to avoid race conditions for bulk status update
 ndjsonQueue.on('job succeeded', async (jobId, result) => {
   logger.debug(`ndjson job ${jobId} succeeded`);
@@ -56,6 +63,10 @@ ndjsonQueue.on('job succeeded', async (jobId, result) => {
     try {
       await decrementBulkFileCount(result.clientId, result.resourceCount);
       await updateSuccessfulImportCount(result.clientId, result.successCount);
+      const importStatus = await getBulkImportStatus(result.clientId);
+      if (importStatus?.status === 'Completed' && !importStatus.cancelled) {
+        await maybeFinalizeBulkSubmission(importStatus.clientId);
+      }
     } catch (e) {
       logger.info(`Error processing ndjson-worker message: ${e.message}`);
     }

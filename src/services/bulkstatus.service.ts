@@ -1,9 +1,14 @@
+import { mkdtemp, rename, rm, writeFile } from 'fs/promises';
 import {
+  BulkImportStatus,
   BulkSubmitStatusManifest,
+  claimBulkSubmissionFinalization,
+  finalizeBulkSubmission,
   getBulkImportStatuses,
   getBulkSubmissionStatusById,
   getNdjsonFileStatus
 } from '../database/dbOperations';
+import { bulkSubmitFinalizationQueue } from '../queue/bulkSubmitFinalizationQueue';
 import logger from '../server/logger';
 import { NotFoundError } from '../util/errorUtils';
 const fs = require('fs');
@@ -21,6 +26,13 @@ export async function checkBulkStatus(req: any, res: any) {
     throw new NotFoundError(`Could not find any import manifests for submission with id: ${clientId}`);
   }
 
+  if (submissionStatus?.finalized) {
+    // Bulk Submit Draft IG - "the Data Recipient SHALL return an export manifest and
+    // a HTTP status of 200"
+    res.status(200);
+    return submissionStatus.finalManifest;
+  }
+
   if (bulkStatuses.length === 0 || bulkStatuses.some(bs => bs.status === 'In Progress' && !bs.importManifest)) {
     res.status(202);
     res.set('Retry-After', '1');
@@ -28,180 +40,253 @@ export async function checkBulkStatus(req: any, res: any) {
     return;
   }
 
-  // For submission to finish, it must be marked as completed/stopped and no outstanding in progress imports
-  if (
-    (submissionStatus?.status === 'completed' || submissionStatus?.status === 'stopped') &&
-    !bulkStatuses.some(bs => bs.status === 'In Progress')
-  ) {
-    // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---output-manifest
-    const statusManifest: BulkSubmitStatusManifest = {
-      submissionId: submissionStatus.submissionId,
-      transactionTime: new Date() as unknown as string,
-      requiresAccessToken: false,
-      output: []
-    };
-    // Bulk Submit Draft IG - "the Data Recipient SHALL return an export manifest and
-    // a HTTP status of 200"
-    res.status(200);
-    for (const bulkStatus of bulkStatuses) {
-      const urlBase = `${process.env.BASE_URL}/${req.params.base_version}/file/${bulkStatus.id}/`;
-      if (bulkStatus.status === 'Failed') {
-        // Not sure what the response should be - adding an OperationOutcome to an errors.ndjson
-        // file for now
-        logger.debug(`bulkStatus ${bulkStatus.id} entry is failed`);
+  // TODO: consider other actions for certain statuses here.
+  // If completed, possibly call maybeFinalizeBulkSubmission just in case an earlier process failed?
+  // If stopped, maybe return something else?
 
-        const operationOutcomeOutput: fhir4.OperationOutcome[] = [
-          {
-            resourceType: 'OperationOutcome',
-            issue: [
-              {
-                severity: 'fatal',
-                code: 'transient',
-                details: {
-                  text: bulkStatus.error.message ?? "Internal System Error: '$bulk-submit' request not processed."
-                }
+  // Bulk Submit Draft IG: "The Data Recipient MAY return a partial export manifest and a
+  // HTTP status of 202 while the submission is incomplete or being processed"
+  // future TODO: create partial manifest
+  res.status(202);
+
+  const useFileCount = bulkStatuses.some(bs => bs.resourcesToExportCount === -1);
+  let total = 0;
+  let complete = 0;
+  bulkStatuses.forEach(bulkStatus => {
+    if (bulkStatus.status === 'In Progress') {
+      logger.debug(`bulkStatus entry ${bulkStatus.id} is in progress`);
+    }
+
+    // Use file counts for percentage if export server does not record resource counts
+    if (useFileCount) {
+      complete += bulkStatus.totalFileCount - bulkStatus.filesToExportCount;
+      total += bulkStatus.totalFileCount;
+      logger.debug(
+        `Percent complete for bulkStatus ${bulkStatus.id} is ${(bulkStatus.totalFileCount - bulkStatus.filesToExportCount) / bulkStatus.totalFileCount}`
+      );
+    } else {
+      complete += bulkStatus.totalResourceCount - bulkStatus.resourcesToExportCount;
+      total += bulkStatus.totalResourceCount;
+      logger.debug(
+        `Percent complete for bulkStatus ${bulkStatus.id} is ${(bulkStatus.totalResourceCount - bulkStatus.resourcesToExportCount) / bulkStatus.totalResourceCount}`
+      );
+    }
+  });
+
+  logger.debug(`Calculating submission percent complete for clientId: ${clientId}`);
+  res.set('X-Progress', `${((complete / total) * 100).toFixed(2)}% Done`);
+  res.set('Retry-After', 120);
+}
+
+const writeOutcomesAndPopulateManifest = async (
+  statusManifest: BulkSubmitStatusManifest,
+  bulkStatuses: BulkImportStatus[],
+  fileBaseUrl: string
+) => {
+  let anyFailed = false;
+
+  for (const bulkStatus of bulkStatuses) {
+    const urlBase = `${fileBaseUrl}/${bulkStatus.id}/`;
+    if (bulkStatus.status === 'Failed') {
+      anyFailed = true;
+      // Not sure what the response should be - adding an OperationOutcome to an errors.ndjson
+      // file for now
+      logger.debug(`bulkStatus ${bulkStatus.id} entry is failed`);
+
+      const operationOutcomeOutput: fhir4.OperationOutcome[] = [
+        {
+          resourceType: 'OperationOutcome',
+          issue: [
+            {
+              severity: 'fatal',
+              code: 'transient',
+              details: {
+                text: bulkStatus.error.message ?? "Internal System Error: '$bulk-submit' request not processed."
               }
-            ]
-          }
-        ];
+            }
+          ]
+        }
+      ];
 
-        writeToFile(operationOutcomeOutput, bulkStatus.id, false);
+      await writeToFile(operationOutcomeOutput, bulkStatus.id, false);
+      statusManifest.outcome ||= [];
+      statusManifest.outcome.push({
+        manifestUrl: bulkStatus.manifestUrl,
+        url: `${urlBase}errors.ndjson`
+      });
+    } else if (bulkStatus.status === 'Completed') {
+      logger.debug(`bulkStatus entry ${bulkStatus.id} is completed`);
+
+      const operationOutcomesOutput: fhir4.OperationOutcome[] = [];
+      // here we want to write the OperationOutcomes to an ndjson file
+      for (const output of bulkStatus.importManifest?.output ?? []) {
+        const ndjsonStatus = await getNdjsonFileStatus(bulkStatus.id, output.url);
+        if (ndjsonStatus) {
+          //Add total of successes first
+          if (ndjsonStatus.successCount) {
+            operationOutcomesOutput.push({
+              resourceType: 'OperationOutcome',
+              issue: [
+                {
+                  severity: 'information',
+                  code: 'informational',
+                  details: { text: `Successfully processed ${ndjsonStatus.successCount} rows.` }
+                }
+              ],
+              extension: [
+                {
+                  url: 'http://hl7.org/fhir/StructureDefinition/artifact-relatedArtifact',
+                  valueRelatedArtifact: {
+                    type: 'documentation',
+                    url: output.url
+                  }
+                }
+              ]
+            });
+          }
+
+          // Then add each error to an OperationOutcome and then add them to the errors
+          // section of the manifest according to the Bulk Submit Draft IG
+
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          ndjsonStatus.failedOutcomes.forEach((fail: any) => {
+            operationOutcomesOutput.push({
+              resourceType: 'OperationOutcome',
+              issue: [
+                {
+                  severity: 'error',
+                  code: 'processing',
+                  details: { text: fail }
+                }
+              ],
+              extension: [
+                {
+                  url: 'http://hl7.org/fhir/StructureDefinition/artifact-relatedArtifact',
+                  valueRelatedArtifact: {
+                    type: 'documentation',
+                    url: output.url
+                  }
+                }
+              ]
+            });
+          });
+        }
+      }
+
+      if (bulkStatus.failedOutcomes.length > 0) {
+        logger.debug('bulkStatus entry contains failed outcomes');
+        anyFailed = true;
+        // write array of OperationOutcomes to an ndjson file
+        await writeToFile(operationOutcomesOutput, bulkStatus.id, false);
+
+        // add an entry to the error array on the export manifest
         statusManifest.outcome ||= [];
         statusManifest.outcome.push({
           manifestUrl: bulkStatus.manifestUrl,
           url: `${urlBase}errors.ndjson`
         });
-      } else if (bulkStatus.status === 'Completed') {
-        logger.debug(`bulkStatus entry ${bulkStatus.id} is completed`);
-
-        const operationOutcomesOutput: fhir4.OperationOutcome[] = [];
-        // here we want to write the OperationOutcomes to an ndjson file
-        for (const output of bulkStatus.importManifest?.output ?? []) {
-          const ndjsonStatus = await getNdjsonFileStatus(bulkStatus.id, output.url);
-          if (ndjsonStatus) {
-            //Add total of successes first
-            if (ndjsonStatus.successCount) {
-              operationOutcomesOutput.push({
-                resourceType: 'OperationOutcome',
-                issue: [
-                  {
-                    severity: 'information',
-                    code: 'informational',
-                    details: { text: `Successfully processed ${ndjsonStatus.successCount} rows.` }
-                  }
-                ],
-                extension: [
-                  {
-                    url: 'http://hl7.org/fhir/StructureDefinition/artifact-relatedArtifact',
-                    valueRelatedArtifact: {
-                      type: 'documentation',
-                      url: output.url
-                    }
-                  }
-                ]
-              });
-            }
-
-            // Then add each error to an OperationOutcome and then add them to the errors
-            // section of the manifest according to the Bulk Submit Draft IG
-
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ndjsonStatus.failedOutcomes.forEach((fail: any) => {
-              operationOutcomesOutput.push({
-                resourceType: 'OperationOutcome',
-                issue: [
-                  {
-                    severity: 'error',
-                    code: 'processing',
-                    details: { text: fail }
-                  }
-                ],
-                extension: [
-                  {
-                    url: 'http://hl7.org/fhir/StructureDefinition/artifact-relatedArtifact',
-                    valueRelatedArtifact: {
-                      type: 'documentation',
-                      url: output.url
-                    }
-                  }
-                ]
-              });
-            });
-          }
-        }
-
-        if (bulkStatus.failedOutcomes.length > 0) {
-          logger.debug('bulkStatus entry contains failed outcomes');
-
-          // write array of OperationOutcomes to an ndjson file
-          writeToFile(operationOutcomesOutput, bulkStatus.id, false);
-
-          // add an entry to the error array on the export manifest
-          statusManifest.outcome ||= [];
-          statusManifest.outcome.push({
-            manifestUrl: bulkStatus.manifestUrl,
-            url: `${urlBase}errors.ndjson`
-          });
-        } else if (operationOutcomesOutput.length > 0) {
-          writeToFile(operationOutcomesOutput, bulkStatus.id, true);
-          // Successful OperationOutcomes belong in "outcome", not "output"
-          statusManifest.outcome ||= [];
-          statusManifest.outcome.push({
-            manifestUrl: bulkStatus.manifestUrl,
-            url: `${urlBase}output.ndjson`
-          });
-        }
+      } else if (operationOutcomesOutput.length > 0) {
+        await writeToFile(operationOutcomesOutput, bulkStatus.id, true);
+        // Successful OperationOutcomes belong in "outcome", not "output"
+        statusManifest.outcome ||= [];
+        statusManifest.outcome.push({
+          manifestUrl: bulkStatus.manifestUrl,
+          url: `${urlBase}output.ndjson`
+        });
       }
     }
-
-    return statusManifest;
-  } else {
-    // Bulk Submit Draft IG: "The Data Recipient MAY return a partial export manifest and a
-    // HTTP status of 202 while the submission is incomplete or being processed"
-    // future TODO: create partial manifest
-    res.status(202);
-
-    const useFileCount = bulkStatuses.some(bs => bs.resourcesToExportCount === -1);
-    let total = 0;
-    let complete = 0;
-    bulkStatuses.forEach(bulkStatus => {
-      if (bulkStatus.status === 'In Progress') {
-        logger.debug(`bulkStatus entry ${bulkStatus.id} is in progress`);
-      }
-
-      // Use file counts for percentage if export server does not record resource counts
-      if (useFileCount) {
-        complete += bulkStatus.totalFileCount - bulkStatus.filesToExportCount;
-        total += bulkStatus.totalFileCount;
-        logger.debug(
-          `Percent complete for bulkStatus ${bulkStatus.id} is ${(bulkStatus.totalFileCount - bulkStatus.filesToExportCount) / bulkStatus.totalFileCount}`
-        );
-      } else {
-        complete += bulkStatus.totalResourceCount - bulkStatus.resourcesToExportCount;
-        total += bulkStatus.totalResourceCount;
-        logger.debug(
-          `Percent complete for bulkStatus ${bulkStatus.id} is ${(bulkStatus.totalResourceCount - bulkStatus.resourcesToExportCount) / bulkStatus.totalResourceCount}`
-        );
-      }
-    });
-
-    logger.debug(`Calculating submission percent complete for clientId: ${clientId}`);
-    res.set('X-Progress', `${((complete / total) * 100).toFixed(2)}% Done`);
-    res.set('Retry-After', 120);
   }
+
+  return anyFailed;
+};
+
+export const maybeFinalizeBulkSubmission = async (submissionClientId: string) => {
+  try {
+    const job = bulkSubmitFinalizationQueue.createJob({ submissionClientId });
+
+    // TODO: these values copied from elsewhere. do they make sense?
+    job.retries(30);
+    job.backoff('fixed', 1000);
+
+    const createdJob = await job.save();
+    return createdJob.id;
+  } catch (e) {
+    logger.error(`maybeFinalizeBulkSubmission failed for submissionClientId: ${submissionClientId}`, e);
+    // Ensure this function never throws, so that this action never causes a prior step in the sequence to fail.
+    // This keeps the error handling a little simpler.
+    // Just in case this was a transient error somehow, we'll also call this when the polling URL is hit if it's in an inconsistent state.
+    return null;
+  }
+};
+
+export async function processDataIfFinalized(submissionClientId: string) {
+  const submission = await getBulkSubmissionStatusById(submissionClientId);
+  if (!submission) {
+    // this shouldn't be possible, so this is mostly for type-safety
+    throw new Error(
+      `processDataIfFinalized called with submissionClientId: ${submissionClientId} but no submission exists`
+    );
+  }
+  if (
+    submission.finalized ||
+    submission.finalManifest || // already finalized somewhere else, don't do it again
+    submission.status !== 'completed' // 'stopped' means cancelled so not relevant here, only allow 'completed' through
+  ) {
+    return;
+  }
+
+  const imports = await getBulkImportStatuses(submissionClientId);
+  if (imports.length === 0 || imports.some(status => status.status === 'In Progress')) {
+    return;
+  }
+
+  // claim the submission for finalization. if theoretically two concurrent workers try to finalize the same thing, this only allows one through
+  if (!(await claimBulkSubmissionFinalization(submissionClientId))) {
+    return;
+  }
+  // TODO: consider a "release claim" if an exception happens anywhere in this function
+
+  logger.debug(`Submission ${submissionClientId} is ready for finalization`);
+
+  // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---output-manifest
+  const finalManifest: BulkSubmitStatusManifest = {
+    submissionId: submission.submissionId,
+    transactionTime: new Date() as unknown as string,
+    requiresAccessToken: false,
+    output: []
+  };
+
+  const anyErrors = await writeOutcomesAndPopulateManifest(
+    finalManifest,
+    imports,
+    `${process.env.BASE_URL}/${submission.fhirVersion}/file`
+  );
+
+  if (!anyErrors) {
+    // TODO: if the submission meets relevant criteria, this is where additional processing might go
+    logger.debug(`Bulk Submission ${submissionClientId} finalized without errors`);
+  }
+
+  await finalizeBulkSubmission(submissionClientId, finalManifest);
 }
 
-const writeToFile = function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
+const writeToFile = async function (operationOutcomes: fhir4.OperationOutcome[], clientId: string, success: boolean) {
   const dirpath = './tmp/' + clientId;
+  const filename = success ? 'output.ndjson' : 'errors.ndjson';
+  const filepath = path.join(dirpath, filename);
+  if (fs.existsSync(filepath)) {
+    // the file already exists, so don't write it again. the content can't change at this point since the import is completed
+    return;
+  }
   fs.mkdirSync(dirpath, { recursive: true });
-  const filename = success ? path.join(dirpath, 'output.ndjson') : path.join(dirpath, 'errors.ndjson');
-
-  let lineCount = 0;
-  if (operationOutcomes.length > 0) {
-    const stream = fs.createWriteStream(filename, { flags: 'a' });
-    operationOutcomes.forEach(oo => {
-      stream.write((++lineCount === 1 ? '' : '\r\n') + JSON.stringify(oo));
-    });
-    stream.end();
-  } else return;
+  // write to a temporary file and rename after completion to ensure readers always see a consistent file
+  const temporaryDirectory = await mkdtemp(path.join(dirpath, '.outcomes-'));
+  try {
+    const temporaryFile = path.join(temporaryDirectory, filename);
+    const fileContent = operationOutcomes.map(oo => JSON.stringify(oo)).join('\r\n');
+    await writeFile(temporaryFile, fileContent);
+    await rename(temporaryFile, filepath);
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 };

@@ -8,6 +8,7 @@ import {
 import { importQueue } from '../queue/importQueue';
 import logger from '../server/logger';
 import { BadRequestError } from '../util/errorUtils';
+import { maybeFinalizeBulkSubmission } from './bulkstatus.service';
 
 /**
  * Executes an import of all the resources on the passed in server.
@@ -39,11 +40,23 @@ async function bulkImport(req: any, res: any) {
   if (!submissionId) {
     throw new BadRequestError('Request must include a submissionId parameter.');
   }
+
+  let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
+  if (bulkSubmissionStatus?.status === 'stopped' || bulkSubmissionStatus?.status === 'completed') {
+    throw new BadRequestError(
+      `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`
+    );
+  }
+
   if (!manifestUrl) {
-    if (submissionStatus?.code && (submissionStatus.code === 'completed' || submissionStatus.code === 'stopped')) {
+    if (submissionStatus?.code === 'completed' || submissionStatus?.code === 'stopped') {
       await updateSubmissionStatus(submitter, submissionId, submissionStatus.code);
 
-      // exit early because there is no manifest to process
+      // enqueue a "finalization" job to perform any needed processing (if the data has already been loaded)
+      if (submissionStatus.code === 'completed' && bulkSubmissionStatus != null) {
+        await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
+      }
+
       res.status(200);
       return;
     } else {
@@ -54,13 +67,6 @@ async function bulkImport(req: any, res: any) {
     throw new BadRequestError('Request must include a fhirBaseUrl parameter.');
   }
 
-  let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
-  if (bulkSubmissionStatus?.status === 'stopped' || bulkSubmissionStatus?.status === 'completed') {
-    throw new BadRequestError(
-      `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`
-    );
-  }
-
   const requestedStatus = submissionStatus?.code;
   const closesSubmission = requestedStatus === 'completed' || requestedStatus === 'stopped';
 
@@ -68,10 +74,16 @@ async function bulkImport(req: any, res: any) {
     bulkSubmissionStatus = await createBulkSubmissionStatus(
       submitter,
       submissionId,
-      closesSubmission ? undefined : submissionStatus
+      closesSubmission ? undefined : submissionStatus,
+      req.params.base_version
     );
   }
 
+  // TODO: Two rapidfire requests for the same submission could result in an inconsistent state. Consider the sequence:
+  // 1. First request comes in, status: in-progress with a manifest url. It makes it to here when
+  // 2. Next request comes in, status: complete with no new manifest. It tries to finalize the submission above.
+  // 3. The finalize job starts and sees no in-progress imports, all before this pending bulk import request gets processed.
+  // This sequence is extremely unlikely but theoretically possible. Consider a mutex.
   const manifestId = await addPendingBulkImportRequest(bulkSubmissionStatus.id, manifestUrl, baseUrl);
 
   const job = importQueue.createJob({
@@ -91,6 +103,9 @@ async function bulkImport(req: any, res: any) {
 
   if (closesSubmission) {
     await updateSubmissionStatus(submitter, submissionId, requestedStatus);
+    if (requestedStatus === 'completed') {
+      await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
+    }
   }
 
   logger.debug(`Queued manifest retrieval job ${createdJob.id} for ${manifestUrl}`);
