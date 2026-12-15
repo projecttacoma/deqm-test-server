@@ -1,4 +1,4 @@
-const { resolveSchema } = require('@projecttacoma/node-fhir-server-core');
+import { resolveSchema } from '@projecttacoma/node-fhir-server-core';
 import { ResourceNotFoundError, InternalError } from './errorUtils';
 import _ from 'lodash';
 import url from 'url';

@@ -1,7 +1,6 @@
-//@ts-nocheck
-const { resolveSchema } = require('@projecttacoma/node-fhir-server-core');
-const axios = require('axios');
-const { v4: uuidv4 } = require('uuid');
+import { resolveSchema } from '@projecttacoma/node-fhir-server-core';
+import axios from 'axios';
+import { v4 as uuidv4 } from 'uuid';
 import logger from '../server/logger';
 
 /**
@@ -12,7 +11,8 @@ import logger from '../server/logger';
  * @param {Object} res response object of an express request
  * @param {Function} next express function which passes info along after clearing the middleware
  */
-async function validateFhir(req, res, next) {
+// @ts-expect-error
+export async function validateFhir(req, res, next) {
   const profiles = retrieveProfiles(req.originalUrl, req.body);
   if (profiles.length > 0) {
     logger.info('Checking request body is valid FHIR');
@@ -64,7 +64,8 @@ async function validateFhir(req, res, next) {
  * @param {Object} body an express request body containing a FHIR resource
  * @returns String or Array
  */
-function retrieveProfiles(originalUrl, body) {
+// @ts-expect-error
+export function retrieveProfiles(originalUrl: string, body) {
   const profiles = [];
   const params = originalUrl.split('/');
 
@@ -99,7 +100,8 @@ function retrieveProfiles(originalUrl, body) {
  * @param {Object} body the body of an express request containing a FHIR resource
  * @returns Object
  */
-async function getValidationInfo(profiles, body, base_version) {
+// @ts-expect-error
+export async function getValidationInfo(profiles, body, base_version) {
   const validationUrl = `http://${process.env.VALIDATOR_HOST}:${
     process.env.VALIDATOR_PORT
   }/validate?profile=${profiles.join(',')}`;
@@ -113,7 +115,9 @@ async function getValidationInfo(profiles, body, base_version) {
         our own operation outcomes and return them
     */
     const outcome = {};
+    // @ts-expect-error
     outcome.id = uuidv4();
+    // @ts-expect-error
     outcome.issue = [
       {
         severity: 'error',
@@ -138,9 +142,9 @@ async function getValidationInfo(profiles, body, base_version) {
  * @param {Object} validationResponse an OperationOutcome object returned by the validation server
  * @returns boolean
  */
-function isValidFhir(validationResponse) {
+// @ts-expect-error
+export function isValidFhir(validationResponse): boolean {
+  // @ts-expect-error
   const numInvalid = validationResponse.data.issue.filter(e => e.severity === 'error');
   return numInvalid.length === 0;
 }
-
-module.exports = { validateFhir, retrieveProfiles, getValidationInfo, isValidFhir };

@@ -4,7 +4,7 @@ import supportedResources from '../server/supportedResources';
 import { patientAttributePaths } from 'fhir-spec-tools/build/data/patient-attribute-paths';
 import { findResourceById, findResourcesWithQuery, findOneResourceWithQuery } from '../database/dbOperations';
 import { mapResourcesToCollectionBundle, mapArrayToSearchSetBundle } from './bundleUtils';
-const { getResourceReference } = require('./referenceUtils');
+import { getResourceReference } from './referenceUtils';
 import logger from '../server/logger';
 import { Document, Filter } from 'mongodb';
 

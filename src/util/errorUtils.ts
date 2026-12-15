@@ -1,4 +1,4 @@
-const { ServerError } = require('@projecttacoma/node-fhir-server-core');
+import { ServerError } from '@projecttacoma/node-fhir-server-core';
 
 /**
  * Child class of ServerError with custom options object

@@ -1,7 +1,6 @@
-//@ts-nocheck
-const { resolveSchema } = require('@projecttacoma/node-fhir-server-core');
-const { BadRequestError } = require('./errorUtils');
-const { v4: uuidv4 } = require('uuid');
+import { resolveSchema } from '@projecttacoma/node-fhir-server-core';
+import { BadRequestError } from './errorUtils';
+import { v4 as uuidv4 } from 'uuid';
 import logger from '../server/logger';
 
 /**
@@ -10,49 +9,63 @@ import logger from '../server/logger';
  * @param {Object} version base_version from parameter
  * @returns {Object} A JSON object representing an AuditEvent to be stored in the system
  */
-const createAuditEventFromProvenance = (provenance, version) => {
+// @ts-expect-error
+export function createAuditEventFromProvenance(provenance, version): fhir4.AuditEvent {
   logger.debug(`Building AuditEvent from provenance: ${JSON.stringify(provenance)}`);
   provenance = JSON.parse(provenance);
   const audit = {};
   logger.debug(`Creating AuditEvent from Provenance: ${JSON.stringify(provenance)}`);
+  // @ts-expect-error
   audit.type = {
     system: 'http://dicom.nema.org/resources/ontology/DCM',
     code: '110100',
     display: 'Application Activity'
   };
+  // @ts-expect-error
   audit.period = provenance.occurredPeriod;
+  // @ts-expect-error
   audit.recorded = provenance.recorded;
   // 0 represents a successful request
   // TODO: Add functionality for catching an unsuccessful request
+  // @ts-expect-error
   audit.outcome = 0;
   if (provenance.reason) {
+    // @ts-expect-error
     audit.purposeOfEvent = [];
+    // @ts-expect-error
     audit.purposeOfEvent.push(...provenance.reason);
   }
 
   switch (provenance?.activity?.coding?.[0]?.code) {
     case 'UPDATE':
+      // @ts-expect-error
       audit.action = 'U';
       break;
     default:
       // Default to C for CREATE for now
+      // @ts-expect-error
       audit.action = 'C';
       break;
   }
   let source = {};
+  // @ts-expect-error
   audit.agent = [];
+  // @ts-expect-error
   provenance.agent.forEach(agent => {
     agent['requestor'] = true;
 
+    // @ts-expect-error
     if (agent.role?.coding?.some(role => role.code === 'AGNT')) {
       agent['requestor'] = false;
       source = agent.who;
     }
+    // @ts-expect-error
     if (agent.role?.coding?.some(role => role.code === 'ASSIGNED')) {
       source = agent.who;
     }
 
     if (agent.onBehalfOf) {
+      // @ts-expect-error
       audit.agent.push(buildDelegator(agent.onBehalfOf));
       // Delete onBehalfOf since we already store this info as
       // another agent in the AuditEvent
@@ -61,14 +74,18 @@ const createAuditEventFromProvenance = (provenance, version) => {
     // We're currently not supporting storage of type designations
     delete agent.type;
 
+    // @ts-expect-error
     audit.agent.push(agent);
   });
+  // @ts-expect-error
   audit.source = { observer: source };
+  // @ts-expect-error
   audit['id'] = uuidv4();
+  // @ts-expect-error
   audit.entity = [];
   const AuditEvent = resolveSchema(version, 'auditevent');
-  return new AuditEvent(audit).toJSON();
-};
+  return new AuditEvent(audit).toJSON() as fhir4.AuditEvent;
+}
 
 /**
  * In the event of an agent acting on behalf of another agent, this function
@@ -76,7 +93,8 @@ const createAuditEventFromProvenance = (provenance, version) => {
  * @param {Object} reference a fhir reference object to the delegating agent
  * @returns {Object} a delegating agent to be added to an AuditEvent
  */
-const buildDelegator = reference => {
+// @ts-expect-error
+export function buildDelegator(reference) {
   return {
     role: {
       coding: [
@@ -90,7 +108,7 @@ const buildDelegator = reference => {
     who: reference,
     requestor: true
   };
-};
+}
 
 /**
  * Checks that provenance header is present, has Provenance resourceType,
@@ -98,7 +116,8 @@ const buildDelegator = reference => {
  * errors if needed,
  * @param {Object} requestHeaders the headers from the request body
  */
-const checkProvenanceHeader = requestHeaders => {
+// @ts-expect-error
+export function checkProvenanceHeader(requestHeaders) {
   const provenanceRequest = JSON.parse(requestHeaders['x-provenance']);
   if (provenanceRequest.resourceType !== 'Provenance') {
     throw new BadRequestError(
@@ -113,7 +132,7 @@ const checkProvenanceHeader = requestHeaders => {
   if (!provenanceRequest.agent || provenanceRequest.agent.length === 0) {
     throw new BadRequestError(`The provenance header must specify at least 1 agent in the agent attribute`);
   }
-};
+}
 
 /**
  * Populates 'target' attribute of provenance header with the desired reference
@@ -124,11 +143,10 @@ const checkProvenanceHeader = requestHeaders => {
  * @param {Object} res the response body
  * @param {Array} target array of reference objects for provenance header
  */
-const populateProvenanceTarget = (requestHeaders, res, target) => {
+// @ts-expect-error
+export function populateProvenanceTarget(requestHeaders, res, target) {
   const provenanceRequest = JSON.parse(requestHeaders['x-provenance']);
   logger.debug(`Populating provenance target with ${JSON.stringify(target)}`);
   provenanceRequest.target = target;
   res.setHeader('X-Provenance', JSON.stringify(provenanceRequest));
-};
-
-module.exports = { createAuditEventFromProvenance, buildDelegator, checkProvenanceHeader, populateProvenanceTarget };
+}
