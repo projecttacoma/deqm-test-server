@@ -40,7 +40,8 @@ export async function checkBulkStatus(req: any, res: any) {
     return;
   }
 
-  // TODO: consider other actions for certain statuses here. If completed, possibly call maybeFinalizeBulkSubmission just in case?
+  // TODO: consider other actions for certain statuses here.
+  // If completed, possibly call maybeFinalizeBulkSubmission just in case an earlier process failed?
   // If stopped, maybe return something else?
 
   // Bulk Submit Draft IG: "The Data Recipient MAY return a partial export manifest and a
@@ -221,14 +222,14 @@ export const maybeFinalizeBulkSubmission = async (submissionClientId: string) =>
 export async function processDataIfFinalized(submissionClientId: string) {
   const submission = await getBulkSubmissionStatusById(submissionClientId);
   if (!submission) {
-    throw new Error(); // TODO, somehow got here without a submission existing
+    // this shouldn't be possible, so this is mostly for type-safety
+    throw new Error(`processDataIfFinalized called with submissionClientId: ${submissionClientId} but no submission exists`);
   }
-  if (submission.finalized || submission.finalManifest) {
-    // already finalized somewhere else, don't do it again
-    return;
-  }
-  if (submission.status !== 'completed' && submission.status !== 'stopped') {
-    // TODO: should stopped be here?
+  if (
+    submission.finalized ||
+    submission.finalManifest || // already finalized somewhere else, don't do it again
+    submission.status !== 'completed' // 'stopped' means cancelled so not relevant here, only allow 'completed' through
+  ) {
     return;
   }
 

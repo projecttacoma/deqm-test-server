@@ -48,6 +48,8 @@ importQueue.process(async job => {
     } catch (error) {
       if (job.options.retries === 0) {
         await failBulkImportRequest(manifestEntry, error instanceof Error ? error : new Error(String(error)));
+        // if this was the last import and it failed, finalize the submission anyway
+        await maybeFinalizeBulkSubmission(submissionClientId);
       }
       throw error;
     }
