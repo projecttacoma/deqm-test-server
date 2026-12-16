@@ -8,6 +8,7 @@ import {
   getNdjsonFileStatus,
   ExportManifest,
   initializeBulkFileCount,
+  isSubmissionStopped,
   pushImportJob,
   pushNdjsonJobs,
   failBulkImportRequest,
@@ -58,6 +59,9 @@ async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
   }
 
   const { submissionClientId, manifestUrl, providerBaseUrl, replacesManifestUrl } = job.data;
+  if (await isSubmissionStopped(submissionClientId)) {
+    return;
+  }
 
   // Jobs queued before the submit handler created pending rows still need a row.
   if (!(await getBulkImportStatus(manifestEntry))) {
@@ -72,11 +76,17 @@ async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
       headers: { Accept: 'application/json' }
     });
   } catch (error) {
+    if (await isSubmissionStopped(submissionClientId)) {
+      return;
+    }
     // Throwing lets Bee Queue apply retries/backoff.
     if (job.options.retries > 0) {
       logger.warn(`Manifest ${manifestUrl} is not available yet; job ${job.id} will retry`);
     }
     throw error;
+  }
+  if (await isSubmissionStopped(submissionClientId)) {
+    return;
   }
 
   // Replace the previous import only after the new manifest has been retrieved.
@@ -97,6 +107,9 @@ async function processManifest(job: Job<ImportJobData>, manifestEntry: string) {
     return true;
   }
 
+  if (await isSubmissionStopped(submissionClientId)) {
+    return;
+  }
   const ndjsonJobs = manifest.output.map(output =>
     ndjsonQueue.createJob({
       fileUrl: output.url,

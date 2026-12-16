@@ -9,9 +9,11 @@ const {
   createNdjsonStatus,
   updateNdjsonOutcomes,
   addNdjsonSuccessfulResource,
-  deleteAllNdjsonSuccessfulResources
+  deleteAllNdjsonSuccessfulResources,
+  deleteStoppedNdjsonResources,
+  getBulkImportStatus,
+  isSubmissionStopped
 } = require('../database/dbOperations');
-const mongoUtil = require('../database/connection');
 const { checkSupportedResource } = require('../util/baseUtils');
 import logger from './logger';
 import { checkCancelled } from '../server/redisClient';
@@ -57,17 +59,35 @@ ndjsonWorker.process(async job => {
     logger.warn('Ndjson job canceled before start');
     return;
   }
+
+  const { clientId, fileUrl } = job.data;
+  const manifest = await getBulkImportStatus(clientId);
+  if (!manifest || (await isSubmissionStopped(manifest.clientId))) {
+    return;
+  }
+
+  try {
+    return await processFile(job, manifest.clientId);
+  } finally {
+    if (await isSubmissionStopped(manifest.clientId)) {
+      await deleteStoppedNdjsonResources(clientId + fileUrl);
+    }
+  }
+});
+
+async function processFile(job, submissionClientId) {
   const { fileUrl, clientId, resourceCount, providerBaseUrl, requiresAccessToken } = job.data;
 
   const fileName = fileUrl.substring(fileUrl.lastIndexOf('/') + 1);
   logger.info(`ndjson-worker-${process.pid}: processing ${fileName}`);
 
-  await mongoUtil.client.connect();
-
   let ndjsonResources;
   try {
     ndjsonResources = await retrieveNDJSONFromLocation(fileUrl, providerBaseUrl, requiresAccessToken);
   } catch (e) {
+    if (await isSubmissionStopped(submissionClientId)) {
+      return;
+    }
     const outcome = [`ndjson retrieval of ${fileUrl} failed with message: ${e.message}`];
 
     await createNdjsonStatus(clientId, fileUrl, outcome, job.id);
@@ -75,6 +95,10 @@ ndjsonWorker.process(async job => {
     process.send({ clientId, resourceCount: 0, successCount: 0 });
     logger.info(`ndjson-worker-${process.pid}: failed to fetch ${fileName}`);
     return { clientId, resourceCount: 0, successCount: 0 };
+  }
+
+  if (await isSubmissionStopped(submissionClientId)) {
+    return;
   }
 
   await createNdjsonStatus(clientId, fileUrl, [], job.id);
@@ -114,10 +138,11 @@ ndjsonWorker.process(async job => {
       }
 
       checkSupportedResource(data.resourceType);
-      const updatedResourcePromise = await updateResource(data.id, data, data.resourceType);
-      const updatedNdjsonPromise = await addNdjsonSuccessfulResource(clientId, fileUrl, data.resourceType, data.id);
-      const [updatedResource] = await Promise.all([updatedResourcePromise, updatedNdjsonPromise]);
-
+      if (await isSubmissionStopped(submissionClientId)) {
+        return;
+      }
+      const updatedResource = await updateResource(data.id, data, data.resourceType, clientId + fileUrl);
+      await addNdjsonSuccessfulResource(clientId, fileUrl, data.resourceType, data.id);
       insertions.push(updatedResource);
     } catch (e) {
       // Rethrow the error with info on the line number. This fails the async promise and will be collected later.
@@ -145,9 +170,8 @@ ndjsonWorker.process(async job => {
   logger.info(`ndjson-worker-${process.pid}: processed ${fileName}`);
   process.send({ clientId, resourceCount, successCount });
 
-  await mongoUtil.client.close();
   return { clientId, resourceCount, successCount };
-});
+}
 
 process.on('exit', exitHandler);
 process.on('SIGINT', exitHandler);

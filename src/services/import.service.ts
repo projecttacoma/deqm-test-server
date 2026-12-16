@@ -1,6 +1,7 @@
 import {
   addPendingBulkImportRequest,
   createBulkSubmissionStatus,
+  deleteBulkSubmissionResources,
   getBulkSubmissionStatus,
   removePendingBulkImportRequest,
   updateSubmissionStatus
@@ -39,17 +40,22 @@ async function bulkImport(req: any, res: any) {
   if (!submissionId) {
     throw new BadRequestError('Request must include a submissionId parameter.');
   }
-  if (!manifestUrl) {
-    if (submissionStatus?.code && (submissionStatus.code === 'completed' || submissionStatus.code === 'stopped')) {
-      await updateSubmissionStatus(submitter, submissionId, submissionStatus.code);
-
-      // exit early because there is no manifest to process
-      res.status(200);
-      return;
-    } else {
+  const requestedStatus = submissionStatus?.code;
+  if (!manifestUrl || requestedStatus === 'stopped') {
+    if (requestedStatus !== 'completed' && requestedStatus !== 'stopped') {
       throw new BadRequestError('Request must include a manifestUrl parameter or appropriate submission status.');
     }
+    if (manifestUrl && !baseUrl) {
+      throw new BadRequestError('Request must include a fhirBaseUrl parameter.');
+    }
+    const clientId = await updateSubmissionStatus(submitter, submissionId, requestedStatus);
+    if (requestedStatus === 'stopped') {
+      await deleteBulkSubmissionResources(clientId);
+    }
+    res.status(200);
+    return;
   }
+
   if (!baseUrl) {
     throw new BadRequestError('Request must include a fhirBaseUrl parameter.');
   }
@@ -61,14 +67,11 @@ async function bulkImport(req: any, res: any) {
     );
   }
 
-  const requestedStatus = submissionStatus?.code;
-  const closesSubmission = requestedStatus === 'completed' || requestedStatus === 'stopped';
-
   if (!bulkSubmissionStatus) {
     bulkSubmissionStatus = await createBulkSubmissionStatus(
       submitter,
       submissionId,
-      closesSubmission ? undefined : submissionStatus
+      requestedStatus === 'completed' ? undefined : submissionStatus
     );
   }
 
@@ -89,7 +92,7 @@ async function bulkImport(req: any, res: any) {
     throw error;
   });
 
-  if (closesSubmission) {
+  if (requestedStatus === 'completed') {
     await updateSubmissionStatus(submitter, submissionId, requestedStatus);
   }
 
