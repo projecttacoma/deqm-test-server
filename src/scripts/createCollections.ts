@@ -1,5 +1,4 @@
-//@ts-nocheck
-const mongoUtil = require('../database/connection');
+import * as mongoUtil from '../database/connection';
 import supportedResources from '../server/supportedResources';
 
 /**

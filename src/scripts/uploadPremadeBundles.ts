@@ -1,14 +1,13 @@
-//@ts-nocheck
-const fs = require('fs');
-const path = require('path');
-const mongoUtil = require('../database/connection');
-const { createResource, updateResource } = require('../database/dbOperations');
-const { v4: uuidv4 } = require('uuid');
+import fs from 'node:fs';
+import path from 'node:path';
+import * as mongoUtil from '../database/connection';
+import { createResource, updateResource } from '../database/dbOperations';
+import { v4 as uuidv4 } from 'uuid';
 
 const dqmContentQicorePath = path.resolve(path.join(__dirname, '../../dqm-content-qicore-2025/bundles/measure/'));
 
 // files containing EXM bundles of interest from specified directory
-const bundleFiles = [];
+const bundleFiles: string[] = [];
 
 /**
  * Retrieves all measure bundle files from the passed in directory that match the passed in regex
@@ -17,7 +16,7 @@ const bundleFiles = [];
  * @param {string} searchPattern - regex to match potential measure bundle files against
  * @returns {Array} array of string paths that represent the bundle files of interest
  */
-const getMeasureBundleFiles = (directory, searchPattern) => {
+const getMeasureBundleFiles = (directory: string, searchPattern: string | RegExp) => {
   const fileNameRegExp = new RegExp(searchPattern);
   const filesInDirectory = fs.readdirSync(directory);
   filesInDirectory.forEach(file => {
@@ -37,7 +36,7 @@ const getMeasureBundleFiles = (directory, searchPattern) => {
  * @param {string} searchPattern - regex to match potential measure bundle files against
  * @returns {Array} array of string paths that represent the bundle files of interest
  */
-const getBundleFiles = (directory, searchPattern) => {
+const getBundleFiles = (directory: string, searchPattern: string | RegExp) => {
   const fileNameRegExp = new RegExp(searchPattern);
   const filesInDirectory = fs.readdirSync(directory);
   filesInDirectory.forEach(file => {
@@ -61,7 +60,7 @@ const addTestResources = async () => {
       resourceType: 'Group',
       id: 'Cervical-patients',
       type: 'person',
-      actual: 'true',
+      actual: true,
       member: [
         {
           entity: {
@@ -100,9 +99,11 @@ const addTestResources = async () => {
       managingOrganization: {
         reference: 'Organization/1'
       },
-      generalPractitioner: {
-        reference: 'Practitioner/1'
-      }
+      generalPractitioner: [
+        {
+          reference: 'Practitioner/1'
+        }
+      ]
     },
     'Patient'
   );
@@ -170,6 +171,7 @@ async function main() {
       //console.log(`Uploading ${filePath.split('/').slice(-1)}...`);
 
       // retrieve each resource and insert into database
+      // @ts-expect-error
       const uploads = bundle.entry.map(async res => {
         try {
           // If there is no ID... make one. This probably is a MADiE Export Measure resource. Try to grab the first
@@ -182,7 +184,9 @@ async function main() {
           resourcesUploaded += 1;
         } catch (e) {
           // ignore duplicate key errors for Libraries, ValueSets
+          // @ts-expect-error
           if (e.code !== 11000 || res.resource.resourceType === 'Measure') {
+            // @ts-expect-error
             console.log(e.message);
           }
         }
