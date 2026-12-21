@@ -8,8 +8,15 @@ const paramNoInput = require('../fixtures/fhir-resources/parameters/paramNoInput
 const paramPastComplete = require('../fixtures/fhir-resources/parameters/paramPastComplete.json');
 const paramReplace = require('../fixtures/fhir-resources/parameters/paramReplace.json');
 const { SINGLE_AGENT_PROVENANCE } = require('../fixtures/provenanceFixtures');
-const { client } = require('../../src/database/connection');
-const { getBulkSubmissionStatus } = require('../../src/database/dbOperations');
+const { client, db } = require('../../src/database/connection');
+const dbOperations = require('../../src/database/dbOperations');
+const {
+  addNdjsonSuccessfulResource,
+  addPendingBulkImportRequest,
+  createNdjsonStatus,
+  getBulkSubmissionStatus,
+  updateResource
+} = dbOperations;
 const { cleanUpDb, cleanUpTest } = require('../populateTestData');
 
 jest.mock('../../src/queue/importQueue', () => ({
@@ -91,6 +98,109 @@ describe('Testing $bulk-submit', () => {
       .set('content-type', 'application/json+fhir')
       .set('x-provenance', JSON.stringify(SINGLE_AGENT_PROVENANCE))
       .expect(200);
+  });
+
+  it('Retries stop cleanup and discards only resources owned by the submission', async () => {
+    const post = body =>
+      supertest(server.app)
+        .post('/4_0_1/$bulk-submit')
+        .send(body)
+        .set('Accept', 'application/json+fhir')
+        .set('content-type', 'application/json+fhir')
+        .set('x-provenance', JSON.stringify(SINGLE_AGENT_PROVENANCE));
+    await post(paramOneInput).expect(200);
+    const submission = await getSubmittedStatus(paramOneInput);
+    const manifests = await db.collection('bulkImportStatuses').find({ clientId: submission.id }).toArray();
+    const secondManifestId = await addPendingBulkImportRequest(
+      submission.id,
+      'http://example.com/second-manifest',
+      'http://example.com'
+    );
+    const fileUrl = 'http://example.com/file.ndjson';
+    const manifestId = manifests[0].id;
+    await createNdjsonStatus(manifestId, fileUrl, []);
+    for (const id of ['discard', 'updated']) {
+      await addNdjsonSuccessfulResource(manifestId, fileUrl, 'Patient', id);
+      await updateResource(id, { resourceType: 'Patient', id }, 'Patient', manifestId + fileUrl);
+    }
+    await updateResource(
+      'unrecorded',
+      { resourceType: 'Observation', id: 'unrecorded', status: 'final', code: { text: 'Test observation' } },
+      'Observation',
+      manifestId + fileUrl
+    );
+    await updateResource(
+      'updated',
+      { resourceType: 'Patient', id: 'updated', active: true },
+      'Patient',
+      'another-file'
+    );
+    await db.collection('Patient').insertOne({ resourceType: 'Patient', id: 'legacy' });
+    await createNdjsonStatus(secondManifestId, fileUrl, []);
+    await addNdjsonSuccessfulResource(secondManifestId, fileUrl, 'Patient', 'legacy');
+    await addNdjsonSuccessfulResource(secondManifestId, fileUrl, 'Patient', 'discard-second');
+    await updateResource(
+      'discard-second',
+      { resourceType: 'Patient', id: 'discard-second' },
+      'Patient',
+      secondManifestId + fileUrl
+    );
+
+    const stopped = { name: 'submissionStatus', valueCoding: { code: 'stopped' } };
+    const stopRequest = { ...paramOneInput, parameter: [...paramOneInput.parameter, stopped] };
+    const invalidStop = await post({
+      ...stopRequest,
+      parameter: stopRequest.parameter.filter(p => p.name !== 'fhirBaseUrl')
+    }).expect(400);
+    expect(invalidStop.body.issue[0].details.text).toBe('Request must include a fhirBaseUrl parameter.');
+    expect((await getSubmittedStatus(paramOneInput)).status).toBe('in-progress');
+    expect((await db.collection('Patient').distinct('id')).sort()).toEqual([
+      'discard',
+      'discard-second',
+      'legacy',
+      'updated'
+    ]);
+
+    const cleanup = jest
+      .spyOn(dbOperations, 'deleteBulkSubmissionResources')
+      .mockRejectedValueOnce(new Error('Temporary cleanup failure'));
+    try {
+      await post(stopRequest).expect(500);
+    } finally {
+      cleanup.mockRestore();
+    }
+    expect((await getSubmittedStatus(paramOneInput)).status).toBe('stopped');
+    expect(await db.collection('Patient').countDocuments({ id: 'discard' })).toBe(1);
+
+    await post(stopRequest).expect(200);
+
+    expect((await getSubmittedStatus(paramOneInput)).status).toBe('stopped');
+    expect(importQueue.createJob).toHaveBeenCalledTimes(1);
+    expect((await db.collection('Patient').distinct('id')).sort()).toEqual(['legacy', 'updated']);
+    expect(await db.collection('Observation').countDocuments({ id: 'unrecorded' })).toBe(0);
+    await post({
+      ...paramOneInput,
+      parameter: paramOneInput.parameter
+        .filter(p => p.name === 'submitter' || p.name === 'submissionId')
+        .concat({ name: 'submissionStatus', valueCoding: { code: 'completed' } })
+    }).expect(400);
+    await post(paramOneInput).expect(400);
+  });
+
+  it('Records a stop without a manifest or a queued import job', async () => {
+    const parameters = paramOneInput.parameter
+      .filter(p => p.name === 'submitter' || p.name === 'submissionId')
+      .concat({ name: 'submissionStatus', valueCoding: { code: 'stopped' } });
+    const request = { resourceType: 'Parameters', parameter: parameters };
+    await supertest(server.app)
+      .post('/4_0_1/$bulk-submit')
+      .send(request)
+      .set('Accept', 'application/json+fhir')
+      .set('content-type', 'application/json+fhir')
+      .expect(200);
+
+    expect((await getSubmittedStatus(request)).status).toBe('stopped');
+    expect(importQueue.createJob).not.toHaveBeenCalled();
   });
 
   it('Returns 400 on missing manifestUrl', async () => {
