@@ -106,7 +106,10 @@ export interface BulkImportStatus {
 export interface BulkSubmissionStatus {
   id: string;
   submissionId: string;
-  status: string;
+  fhirVersion: string; // aligns to `baseVersion` url parameter
+  status: string; // the most recent state as provided by the Data Provider
+  finalized: boolean; // false until Data Provider indicates complete submission, then all files loaded, then any processing complete
+  finalManifest?: BulkSubmitStatusManifest;
 }
 
 // Halts all further incoming requests and signals that all requests have been received (so that status responses can finish)
@@ -144,12 +147,15 @@ export async function getBulkSubmissionStatus(
 export async function createBulkSubmissionStatus(
   submitter: fhir4.Identifier,
   submissionId: string,
-  submissionStatus?: fhir4.Coding
+  submissionStatus: fhir4.Coding | undefined,
+  fhirVersion: string
 ): Promise<BulkSubmissionStatus> {
   const data: BulkSubmissionStatus = {
     id: createSubmissionHash(submitter, submissionId),
     submissionId,
-    status: submissionStatus?.code ?? 'in-progress'
+    status: submissionStatus?.code ?? 'in-progress',
+    finalized: false,
+    fhirVersion
   };
 
   const collection = db.collection('bulkSubmissionStatuses');
@@ -159,6 +165,37 @@ export async function createBulkSubmissionStatus(
   await collection.insertOne(data as Document);
 
   return data;
+}
+
+export async function claimBulkSubmissionFinalization(id: string) {
+  // this is intended to be an "atomic" update so even if two workers theoretically try to claim it,
+  // the database will only allow one to complete
+  const result = await db.collection('bulkSubmissionStatuses').updateOne(
+    {
+      id,
+      status: { $in: ['completed', 'stopped'] },
+      finalized: { $ne: true },
+      finalManifest: { $exists: false },
+      finalizing: { $ne: true }
+    },
+    { $set: { finalizing: true } }
+  );
+
+  return result.modifiedCount === 1;
+}
+
+export async function finalizeBulkSubmission(id: string, finalManifest: BulkSubmitStatusManifest) {
+  const collection = db.collection('bulkSubmissionStatuses');
+  await collection.findOneAndUpdate(
+    { id, finalizing: true },
+    {
+      $set: {
+        finalized: true,
+        finalManifest
+      },
+      $unset: { finalizing: '' }
+    }
+  );
 }
 
 /**
