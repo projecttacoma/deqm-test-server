@@ -108,7 +108,7 @@ export interface BulkSubmissionStatus {
   submissionId: string;
   fhirVersion: string; // aligns to `baseVersion` url parameter
   status: string; // the most recent state as provided by the Data Provider
-  finalized: boolean; // false until Data Provider indicates complete submission, then all files loaded, then any processing complete
+  finalError?: fhir4.OperationOutcome;
   finalManifest?: BulkSubmitStatusManifest;
 }
 
@@ -154,7 +154,6 @@ export async function createBulkSubmissionStatus(
     id: createSubmissionHash(submitter, submissionId),
     submissionId,
     status: submissionStatus?.code ?? 'in-progress',
-    finalized: false,
     fhirVersion
   };
 
@@ -174,8 +173,8 @@ export async function claimBulkSubmissionFinalization(id: string) {
     {
       id,
       status: { $in: ['completed', 'stopped'] },
-      finalized: { $ne: true },
-      finalManifest: { $exists: false },
+      finalManifest: null,
+      finalError: null,
       finalizing: { $ne: true }
     },
     { $set: { finalizing: true } }
@@ -184,13 +183,17 @@ export async function claimBulkSubmissionFinalization(id: string) {
   return result.modifiedCount === 1;
 }
 
-export async function finalizeBulkSubmission(id: string, finalManifest: BulkSubmitStatusManifest) {
+export async function finalizeBulkSubmission(
+  id: string,
+  finalManifest: BulkSubmitStatusManifest | null,
+  finalError?: fhir4.OperationOutcome
+) {
   const collection = db.collection('bulkSubmissionStatuses');
   await collection.findOneAndUpdate(
     { id, finalizing: true },
     {
       $set: {
-        finalized: true,
+        finalError,
         finalManifest
       },
       $unset: { finalizing: '' }
