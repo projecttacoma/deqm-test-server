@@ -36,7 +36,30 @@ export async function bulkSubmitStatus(req: any, res: any) {
     `Retrieved the following submission status entry for client: ${clientId}. ${JSON.stringify(submissionStatus)}`
   );
 
+  const prefer: string | null = req.header('Prefer');
+  // SHOULD include "respond-async", but the data consumer MAY process the request as if it was supplied
+  if (
+    prefer
+      ?.split(',')
+      .map(s => s.trim())
+      .includes('separate-export-status')
+  ) {
+    // "A Data Provider MAY also provide a second Prefer header value of separate-export-status,
+    // so the combined Prefer header for the kick-off request is `Prefer: respond-async,separate-export-status`.
+    // If this header is included by a Data Provider and is supported, the Data Consumer indicates this with a Preference-Applied header"
+
+    // because there are no requirements on the polling URL, we can use query params for "state", rather than store it in the DB
+    res.setHeader(
+      'Content-Location',
+      `${process.env.BASE_URL}/${req.params.base_version}/bulkstatus/${clientId}?ses=true`
+    );
+
+    // "the response SHALL include the header Preference-Applied with values of respond-async and separate-export-status"
+    res.setHeader('Preference-Applied', `respond-async,separate-export-status`);
+  } else {
+    res.setHeader('Content-Location', `${process.env.BASE_URL}/${req.params.base_version}/bulkstatus/${clientId}`);
+  }
+
   res.status(202);
-  res.setHeader('Content-Location', `${process.env.BASE_URL}/${req.params.base_version}/bulkstatus/${clientId}`);
   return;
 }

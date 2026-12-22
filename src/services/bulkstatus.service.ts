@@ -22,19 +22,41 @@ export async function checkBulkStatus(req: any, res: any) {
   const submissionStatus = await getBulkSubmissionStatusById(clientId);
   const bulkStatuses = await getBulkImportStatuses(clientId);
 
-  if (bulkStatuses.length === 0 && !submissionStatus) {
-    throw new NotFoundError(`Could not find any import manifests for submission with id: ${clientId}`);
+  if (!submissionStatus) {
+    throw new NotFoundError(`Could not find submission with id: ${clientId}`);
   }
 
-  if (submissionStatus?.finalized) {
+  const separateExportStatus = req.query?.ses === 'true'; // ie, query param `/bulkstatus/{clientId}?ses=true`
+  if (submissionStatus.finalError) {
+    if (separateExportStatus) {
+      res.status(200);
+      res.set('X-Export-Status', '500');
+    } else {
+      res.status(500);
+    }
+
+    res.set('Content-Type', 'application/fhir+json');
+    return submissionStatus.finalError;
+  } else if (submissionStatus.finalManifest) {
     // Bulk Submit Draft IG - "the Data Recipient SHALL return an export manifest and
     // a HTTP status of 200"
     res.status(200);
+    if (separateExportStatus) {
+      res.set('X-Export-Status', '200');
+    }
     return submissionStatus.finalManifest;
   }
 
-  if (bulkStatuses.length === 0 || bulkStatuses.some(bs => bs.status === 'In Progress' && !bs.importManifest)) {
+  // With separate-export-status, the HTTP code describes the poll and the header describes the job.
+  // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---in-progress-status
+  if (separateExportStatus) {
+    res.status(200);
+    res.set('X-Export-Status', '202');
+  } else {
     res.status(202);
+  }
+
+  if (bulkStatuses.length === 0 || bulkStatuses.some(bs => bs.status === 'In Progress' && !bs.importManifest)) {
     res.set('Retry-After', '1');
     res.set('X-Progress', 'Waiting to retrieve submission manifest');
     return;
@@ -47,8 +69,6 @@ export async function checkBulkStatus(req: any, res: any) {
   // Bulk Submit Draft IG: "The Data Recipient MAY return a partial export manifest and a
   // HTTP status of 202 while the submission is incomplete or being processed"
   // future TODO: create partial manifest
-  res.status(202);
-
   const useFileCount = bulkStatuses.some(bs => bs.resourcesToExportCount === -1);
   let total = 0;
   let complete = 0;
@@ -228,7 +248,7 @@ export async function processDataIfFinalized(submissionClientId: string) {
     );
   }
   if (
-    submission.finalized ||
+    submission.finalError ||
     submission.finalManifest || // already finalized somewhere else, don't do it again
     submission.status !== 'completed' // 'stopped' means cancelled so not relevant here, only allow 'completed' through
   ) {
@@ -247,6 +267,29 @@ export async function processDataIfFinalized(submissionClientId: string) {
   // TODO: consider a "release claim" if an exception happens anywhere in this function
 
   logger.debug(`Submission ${submissionClientId} is ready for finalization`);
+
+  // Once a manifest has been recorded, its file jobs may have started and imported data.
+  if (imports.every(b => b.status === 'Failed' && !b.importManifest)) {
+    const messages = imports
+      .map(i => i.error?.message)
+      .filter((m: string | null): m is string => m != null)
+      .join('\n');
+
+    const operationOutcomeOutput: fhir4.OperationOutcome = {
+      resourceType: 'OperationOutcome',
+      issue: [
+        {
+          severity: 'fatal',
+          code: 'processing',
+          details: {
+            text: `All import attempts for Bulk Data submission failed. Messages: ${messages}`
+          }
+        }
+      ]
+    };
+    await finalizeBulkSubmission(submissionClientId, null, operationOutcomeOutput);
+    return;
+  }
 
   // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---output-manifest
   const finalManifest: BulkSubmitStatusManifest = {
