@@ -1,5 +1,6 @@
 import { db } from './connection';
 import logger from '../server/logger';
+import supportedResources from '../server/supportedResources';
 import { Document, Filter } from 'mongodb';
 import { createManifestHash, createSubmissionHash } from '../util/baseUtils';
 import { BadRequestError } from '../util/errorUtils';
@@ -119,6 +120,11 @@ export async function updateSubmissionStatus(
   code: 'completed' | 'stopped'
 ) {
   const id = createSubmissionHash(submitter, submissionId);
+  const status = (await getBulkSubmissionStatusById(id))?.status;
+  if ((status === 'completed' || status === 'stopped') && status !== code) {
+    throw new BadRequestError(`Request applies a submission update to existing ${status} submission`);
+  }
+
   logger.debug(`Updating status to "${code}" for ${id}`);
   const collection = db.collection('bulkSubmissionStatuses');
   await collection.findOneAndUpdate(
@@ -131,6 +137,7 @@ export async function updateSubmissionStatus(
     },
     { upsert: true }
   );
+  return id;
 }
 
 // Gets existing submission status
@@ -220,7 +227,7 @@ export async function createResource(data: fhir4.FhirResource, resourceType: str
 export async function findResourceById(id: string, resourceType: string) {
   const collection = db.collection(resourceType);
   logger.debug(`Searching database for ${resourceType}/${id}`);
-  return collection.findOne({ id: id });
+  return collection.findOne({ id: id }, { projection: { bulkImportFileId: 0 } });
 }
 
 /**
@@ -232,7 +239,7 @@ export async function findResourceById(id: string, resourceType: string) {
 export async function findOneResourceWithQuery(query: Filter<Document>, resourceType: string) {
   const collection = db.collection(resourceType);
   logger.debug(`Searching database for one ${resourceType} which matches query: ${JSON.stringify(query)}`);
-  return collection.findOne(query);
+  return collection.findOne(query, { projection: { bulkImportFileId: 0 } });
 }
 
 /**
@@ -244,7 +251,7 @@ export async function findOneResourceWithQuery(query: Filter<Document>, resource
 export async function findResourcesWithQuery(query: Filter<Document>, resourceType: string) {
   const collection = db.collection(resourceType);
   logger.debug(`Searching database for all ${resourceType}s which match query: ${JSON.stringify(query)}`);
-  return (await collection.find(query)).toArray();
+  return (await collection.find(query, { projection: { bulkImportFileId: 0 } })).toArray();
 }
 
 /**
@@ -264,13 +271,20 @@ export async function findResourceIdsWithQuery(query: Filter<Document>, resource
  * @param {string} id id of resource to be updated
  * @param {Object} data the updated data to add to/edit in the document
  * @param {string} resourceType the collection the document is in
+ * @param {string} bulkImportFileId the NDJSON file that owns the imported resource, if supplied
  * @returns {string} the id of the updated/created document
  */
-export async function updateResource(id: string, data: fhir4.FhirResource, resourceType: string) {
+export async function updateResource(
+  id: string,
+  data: fhir4.FhirResource,
+  resourceType: string,
+  bulkImportFileId?: string
+) {
   const collection = db.collection(resourceType);
   logger.debug(`Finding and updating ${resourceType}/${data.id} in database`);
 
-  const results = await collection.replaceOne({ id }, data, { upsert: true });
+  const replacement = bulkImportFileId ? { ...data, bulkImportFileId } : data;
+  const results = await collection.replaceOne({ id }, replacement, { upsert: true });
 
   // If the document cannot be created with the passed id, Mongo will throw an error
   // before here, so should be ok to just return the passed id
@@ -596,8 +610,35 @@ export async function deleteAllNdjsonSuccessfulResources(manifestId: string, fil
   );
 }
 
+export async function deleteStoppedNdjsonResources(fileId: string) {
+  logger.info(`Deleting all imported resources for NDJSON file ${fileId}`);
+  await deleteResourcesByImportFileIds([fileId]);
+}
+
+export async function deleteBulkSubmissionResources(clientId: string) {
+  const manifests = await db
+    .collection<BulkImportStatus>('bulkImportStatuses')
+    .find({ clientId }, { projection: { id: 1, _id: 0 } })
+    .toArray();
+  if (manifests.length > 0) {
+    await deleteResourcesByImportFileIds(manifests.map(({ id }) => new RegExp(`^${id}`)));
+  }
+}
+
+async function deleteResourcesByImportFileIds(fileIds: (string | RegExp)[]) {
+  await Promise.all(
+    supportedResources.map(resourceType =>
+      db.collection(resourceType).deleteMany({ bulkImportFileId: { $in: fileIds } })
+    )
+  );
+}
+
 export async function getBulkSubmissionStatusById(id: string): Promise<BulkSubmissionStatus | undefined> {
   return (await db.collection('bulkSubmissionStatuses').findOne({ id })) as unknown as BulkSubmissionStatus | undefined;
+}
+
+export async function isSubmissionStopped(id: string) {
+  return (await getBulkSubmissionStatusById(id))?.status === 'stopped';
 }
 
 /**
