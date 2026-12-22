@@ -1,25 +1,25 @@
-//@ts-nocheck
-const { v4: uuidv4 } = require('uuid');
-const { getSearchParameters, resolveSchema } = require('@projecttacoma/node-fhir-server-core');
-const { BadRequestError, ResourceNotFoundError } = require('../util/errorUtils');
-const QueryBuilder = require('@asymmetrik/fhir-qb');
-const url = require('url');
-const {
+import { v4 as uuidv4 } from 'uuid';
+import { getSearchParameters, resolveSchema, SearchParameter } from '@projecttacoma/node-fhir-server-core';
+import { BadRequestError, ResourceNotFoundError } from '../util/errorUtils';
+import QueryBuilder from '@asymmetrik/fhir-qb';
+import url from 'url';
+import {
   findResourceById,
   createResource,
   removeResource,
   updateResource,
   findResourcesWithAggregation
-} = require('../database/dbOperations');
-const { checkProvenanceHeader, populateProvenanceTarget } = require('../util/provenanceUtils');
-const {
+} from '../database/dbOperations';
+import { checkProvenanceHeader, populateProvenanceTarget } from '../util/provenanceUtils';
+import {
   checkSupportedResource,
   checkContentTypeHeader,
   getCurrentInstant,
   checkExpectedResource,
   createPaginationLinks
-} = require('../util/baseUtils');
+} from '../util/baseUtils';
 import logger from '../server/logger';
+import type { Request } from 'express';
 
 /**
  * Query Builder Parameter Definitions for all resources
@@ -88,12 +88,13 @@ const qb = new QueryBuilder({
  * @param {string} resourceType string which signifies which collection to add the data to
  * @returns {string} the id of the created object
  */
-const baseCreate = async ({ req }, resourceType) => {
+export async function baseCreate({ req }: { req: Request }, resourceType: string) {
   logger.info(`${resourceType} >>> create`);
+  //@ts-expect-error
   logger.debug(`Request args: ${JSON.stringify(req.args)}`);
   logger.debug(`Request headers: ${JSON.stringify(req.headers)}`);
   logger.debug(`Request body: ${JSON.stringify(req.body)}`);
-  checkContentTypeHeader(req.headers);
+  checkContentTypeHeader(req.headers as Record<string, string>);
   const data = req.body;
   checkSupportedResource(data.resourceType);
   checkExpectedResource(data.resourceType, resourceType);
@@ -107,7 +108,7 @@ const baseCreate = async ({ req }, resourceType) => {
     populateProvenanceTarget(req.headers, res, [{ reference: `${resourceType}/${data.id}` }]);
   }
   return createResource(data, resourceType);
-};
+}
 
 /**
  * Searches for the object of the requested type with the requested id
@@ -116,7 +117,7 @@ const baseCreate = async ({ req }, resourceType) => {
  * the data and which FHIR type to cast the result to
  * @returns {Object} the object with the desired id cast to the requested type
  */
-const baseSearchById = async (args, resourceType) => {
+export async function baseSearchById(args: { id: string; base_version: string }, resourceType: string) {
   logger.debug(`${resourceType} >>> read`);
   logger.debug(`Request args: ${JSON.stringify(args)}`);
   const dataType = resolveSchema(args.base_version, resourceType.toLowerCase());
@@ -125,7 +126,7 @@ const baseSearchById = async (args, resourceType) => {
     throw new ResourceNotFoundError(`No resource found in collection: ${resourceType}, with: id ${args.id}`);
   }
   return new dataType(result);
-};
+}
 
 /**
  * Searches using query parameters.
@@ -136,7 +137,12 @@ const baseSearchById = async (args, resourceType) => {
  *                      resource services should call this and pass along supported params
  * @returns {Object} Search set result bundle
  */
-const baseSearch = async (args, { req }, resourceType, paramDefs) => {
+export async function baseSearch(
+  args: { base_version: string },
+  { req }: { req: Request },
+  resourceType: string,
+  paramDefs: undefined
+) {
   logger.debug(`${resourceType} >>> search`);
   logger.debug(`Request args: ${JSON.stringify(args)}`);
   logger.debug(`Request headers: ${JSON.stringify(req.headers)}`);
@@ -147,7 +153,7 @@ const baseSearch = async (args, { req }, resourceType, paramDefs) => {
   const Bundle = resolveSchema(args.base_version, 'bundle');
 
   // Represents search params retrieved from fhir spec, or custom params specified by resource service
-  let searchParams;
+  let searchParams: { [x: string]: SearchParameter };
 
   if (!paramDefs) {
     searchParams = {};
@@ -182,7 +188,7 @@ const baseSearch = async (args, { req }, resourceType, paramDefs) => {
     // If this is undefined, there are no results.
     if (results && results.metadata[0]) {
       // create instances of each of the resulting resources
-      const resultEntries = results.data.map(result => {
+      const resultEntries = results.data.map((result: fhir4.FhirResource) => {
         return {
           fullUrl: new url.URL(
             `${result.resourceType}/${result.id}`,
@@ -198,6 +204,7 @@ const baseSearch = async (args, { req }, resourceType, paramDefs) => {
       searchBundle.link = createPaginationLinks(
         `http://${req.headers.host}/${args.base_version}/`,
         resourceType,
+        // @ts-expect-error
         new url.URLSearchParams(req.query),
         results.metadata[0]
       );
@@ -210,7 +217,7 @@ const baseSearch = async (args, { req }, resourceType, paramDefs) => {
     throw new BadRequestError(errorMessage);
   }
   return searchBundle;
-};
+}
 
 /**
  * updates the document of the specified resource type with the passed in id or creates a new
@@ -220,12 +227,12 @@ const baseSearch = async (args, { req }, resourceType, paramDefs) => {
  * @param {string} resourceType string which signifies which collection to add the data to
  * @returns {string} the id of the updated/created document
  */
-const baseUpdate = async (args, { req }, resourceType) => {
+export async function baseUpdate(args: { id: string }, { req }: { req: Request }, resourceType: string) {
   logger.info(`${resourceType} >>> update`);
   logger.debug(`Request args: ${JSON.stringify(args)}`);
   logger.debug(`Request headers: ${JSON.stringify(req.headers)}`);
   logger.debug(`Request body: ${JSON.stringify(req.body)}`);
-  checkContentTypeHeader(req.headers);
+  checkContentTypeHeader(req.headers as Record<string, string>);
   const data = req.body;
   checkSupportedResource(data.resourceType);
   checkExpectedResource(data.resourceType, resourceType);
@@ -242,7 +249,7 @@ const baseUpdate = async (args, { req }, resourceType) => {
     populateProvenanceTarget(req.headers, res, [{ reference: `${resourceType}/${args.id}` }]);
   }
   return updateResource(args.id, data, resourceType);
-};
+}
 
 /**
  * removes the document of the specified type with the specified id from the collection
@@ -250,11 +257,11 @@ const baseUpdate = async (args, { req }, resourceType) => {
  * @param {string} resourceType string which signifies which collection to add the data to
  * @returns {Object} an object containing deletedCount: the number of documents deleted
  */
-const baseRemove = async (args, resourceType) => {
+export async function baseRemove(args: { id: string }, resourceType: string) {
   logger.info(`${resourceType} >>> delete`);
   logger.debug(`Request args: ${JSON.stringify(args)}`);
   return removeResource(args.id, resourceType);
-};
+}
 
 /**
  * Build a basic service module for a given resource type. Supports basic CRUD operations.
@@ -262,21 +269,13 @@ const baseRemove = async (args, resourceType) => {
  * @param {string} resourceType Name of the resource to make a basic resource for.
  * @returns {Object} The resource service module.
  */
-const buildServiceModule = resourceType => {
+export function buildServiceModule(resourceType: string) {
   return {
-    create: async (_, data) => baseCreate(data, resourceType),
-    searchById: async args => baseSearchById(args, resourceType),
-    update: async (args, data) => baseUpdate(args, data, resourceType),
-    remove: async args => baseRemove(args, resourceType),
-    search: async (args, context) => baseSearch(args, context, resourceType)
+    create: async (_: unknown, data: { req: Request }) => baseCreate(data, resourceType),
+    searchById: async (args: { id: string; base_version: string }) => baseSearchById(args, resourceType),
+    update: async (args: { id: string }, data: { req: Request }) => baseUpdate(args, data, resourceType),
+    remove: async (args: { id: string }) => baseRemove(args, resourceType),
+    search: async (args: { base_version: string }, context: { req: Request }) =>
+      baseSearch(args, context, resourceType, undefined)
   };
-};
-
-module.exports = {
-  baseCreate,
-  baseSearchById,
-  baseUpdate,
-  baseRemove,
-  buildServiceModule,
-  baseSearch
-};
+}

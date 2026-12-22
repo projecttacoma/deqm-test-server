@@ -251,14 +251,15 @@ function referenceProperty(reference: string): string {
  * @param {Array} entries array of bundle entries
  * @returns {Array} new array of entries with replaced references
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function replaceReferences(entries: any[]) {
+export function replaceReferences(
+  entries: (fhir4.BundleEntry & { isPost?: boolean; oldId?: string; newId?: string })[]
+): fhir4.BundleEntry[] {
   // Add metadata for old IDs and newly created ones of POST entries
   entries.forEach(e => {
     logger.debug(`Replacing resourceIds for entry: ${JSON.stringify(e)}`);
     if (e.request?.method === 'POST') {
       e.isPost = true;
-      e.oldId = e.resource.id;
+      e.oldId = e.resource?.id;
       e.newId = uuidv4();
     }
   });
@@ -268,6 +269,9 @@ export function replaceReferences(entries: any[]) {
 
   // For each POST entry, replace existing reference across all entries
   postEntries.forEach(e => {
+    if (!e.resource) {
+      return;
+    }
     logger.debug(`Replacing referenceIds for entry: ${JSON.stringify(e)}`);
     const newReference = `${e.resource.resourceType}/${e.newId}`;
     // Checking fullUrl and id in separate replace loops will prevent invalid ResourceType/ResourceID -> urn:uuid references
@@ -283,19 +287,20 @@ export function replaceReferences(entries: any[]) {
   });
 
   // Remove metadata and modify request type/resource id
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const newEntries = JSON.parse(entriesStr).map((e: any) => {
-    if (e.isPost) {
-      logger.debug(`Removing metadata and changing request type to PUT for entry: ${JSON.stringify(e)}`);
-      e.resource.id = e.newId;
-      e.request = {
-        method: 'PUT',
-        url: `${e.resource.resourceType}/${e.newId}`
-      };
-    }
+  const newEntries: fhir4.BundleEntry[] = JSON.parse(entriesStr).map(
+    (e: { resource: fhir4.FhirResource; isPost: boolean; newId: string; request: fhir4.BundleEntryRequest }) => {
+      if (e.isPost) {
+        logger.debug(`Removing metadata and changing request type to PUT for entry: ${JSON.stringify(e)}`);
+        e.resource.id = e.newId;
+        e.request = {
+          method: 'PUT',
+          url: `${e.resource.resourceType}/${e.newId}`
+        };
+      }
 
-    return { resource: e.resource, request: e.request };
-  });
+      return { resource: e.resource, request: e.request };
+    }
+  );
 
   return newEntries;
 }

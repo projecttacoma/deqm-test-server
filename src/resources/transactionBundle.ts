@@ -17,6 +17,7 @@ export function createTransactionBundleClass(baseVersion: string) {
   class TransactionBundle extends Bundle {
     constructor() {
       super();
+      // @ts-expect-error
       this.type = 'transaction';
       this.entry = [];
     }
@@ -40,6 +41,7 @@ export function createTransactionBundleClass(baseVersion: string) {
         resource,
         request
       };
+      // @ts-expect-error
       this.entry = [...this.entry, newEntry];
     }
   }

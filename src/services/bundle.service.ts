@@ -1,14 +1,14 @@
-//@ts-nocheck
-const path = require('path');
-const { v4: uuidv4 } = require('uuid');
-const { resolveSchema } = require('@projecttacoma/node-fhir-server-core');
-const { BadRequestError } = require('../util/errorUtils');
-const { replaceReferences } = require('../util/bundleUtils');
-const { checkProvenanceHeader, populateProvenanceTarget } = require('../util/provenanceUtils');
-const { createResource, pushToResource, updateResource } = require('../database/dbOperations');
-const { createAuditEventFromProvenance } = require('../util/provenanceUtils');
-const { checkSupportedResource, checkContentTypeHeader } = require('../util/baseUtils');
+import path from 'path';
+import { v4 as uuidv4 } from 'uuid';
+import { resolveSchema, SchemaInstance } from '@projecttacoma/node-fhir-server-core';
+import { BadRequestError } from '../util/errorUtils';
+import { replaceReferences } from '../util/bundleUtils';
+import { checkProvenanceHeader, populateProvenanceTarget } from '../util/provenanceUtils';
+import { createResource, pushToResource, updateResource } from '../database/dbOperations';
+import { createAuditEventFromProvenance } from '../util/provenanceUtils';
+import { checkSupportedResource, checkContentTypeHeader } from '../util/baseUtils';
 import logger from '../server/logger';
+import type { Request, Response } from 'express';
 
 /**
  * Creates transaction-response Bundle
@@ -20,32 +20,41 @@ import logger from '../server/logger';
  * should be accounted for
  * @returns {Object} transaction-response Bundle and updated txn bundle target (may be empty)
  */
-const makeTransactionResponseBundle = (results, res, baseVersion, type, xprovenanceIncluded) => {
+const makeTransactionResponseBundle = (
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  results: any[],
+  res: { req: Request },
+  baseVersion: string,
+  type: string,
+  xprovenanceIncluded: boolean
+) => {
   logger.info('Compiling transaction response bundle');
   logger.debug(`Transaction response bundle results: ${JSON.stringify(results)}`);
   const Bundle = resolveSchema(baseVersion, 'bundle');
   const bundle = new Bundle({ type: type, id: uuidv4() });
   bundle.link = {
-    url: `${res.req.protocol}://${path.join(res.req.get('host'), res.req.baseUrl)}`,
+    url: `${res.req.protocol}://${path.join(res.req.get('host') as string, res.req.baseUrl)}`,
     relation: 'self'
   };
 
-  const entries = [];
+  const entries: SchemaInstance[] = [];
   // array of reference objects from each resource
-  const bundleProvenanceTarget = [];
+  const bundleProvenanceTarget: fhir4.Reference[] = [];
   logger.debug(`Transaction response bundle results: ${JSON.stringify(results)}`);
   results.forEach(result => {
     logger.debug(`Processing upload result: ${JSON.stringify(result)}`);
     const entry = new Bundle({ response: { status: `${result.status} ${result.statusText}` } });
     if (result.status === 200 || result.status === 201) {
       if (xprovenanceIncluded) {
-        const provTarget = { reference: `${result.resource.resourceType}/${result.resource.id}` };
+        const provTarget: fhir4.Reference = { reference: `${result.resource.resourceType}/${result.resource.id}` };
         logger.debug(`Pushing to bundle provenance target: ${JSON.stringify(provTarget)}`);
         bundleProvenanceTarget.push(provTarget);
       }
 
+      //@ts-expect-error
       entry.response.location = `${baseVersion}/${result.resource.resourceType}/${result.resource.id}`;
     } else {
+      //@ts-expect-error
       entry.response.outcome = result.data;
     }
     entries.push(entry);
@@ -63,12 +72,12 @@ const makeTransactionResponseBundle = (results, res, baseVersion, type, xprovena
  * @param {Object} req - an object containing the request body
  * @returns {Array} array of transaction-response bundle
  */
-async function handleSubmitDataBundles(transactionBundles, req) {
+export async function handleSubmitDataBundles(transactionBundles: fhir4.Bundle[], req: Request) {
   logger.info('Handling submit data bundles');
   logger.debug(`Request params: ${JSON.stringify(req.params)}`);
   logger.debug(`Request headers: ${JSON.stringify(req.headers)}`);
 
-  let auditID;
+  let auditID: string | undefined;
   const { base_version: baseVersion } = req.params;
   if (req.headers['x-provenance']) {
     checkProvenanceHeader(req.headers);
@@ -81,21 +90,24 @@ async function handleSubmitDataBundles(transactionBundles, req) {
   return Promise.all(
     transactionBundles.map(async tb => {
       // Check upload succeeds
-      tb = new tbTemplate(tb);
-      req.body = tb.toJSON();
-      const bundleResponse = await uploadTransactionBundle(req, req.res);
+      const tbDatabaseObject = new tbTemplate(tb);
+      req.body = tbDatabaseObject.toJSON();
+      const bundleResponse = await uploadTransactionBundle(req, req.res as Response);
 
       if (auditID) {
         // save resources to the AuditEvent
 
-        const entities = bundleResponse.entry
+        const entities = (bundleResponse.entry as SchemaInstance[])
           .filter(entry => {
+            // @ts-expect-error
             return entry.response.status === '200 OK' || entry.response.status === '201 Created';
           })
           .map(entry => {
+            // @ts-expect-error
             return { what: { reference: entry.response.location.replace(`${baseVersion}/`, '') } };
           });
         // use $each to push multiple
+        // @ts-expect-error
         await pushToResource(auditID, { entity: { $each: entities } }, 'AuditEvent');
       }
       return bundleResponse;
@@ -109,7 +121,7 @@ async function handleSubmitDataBundles(transactionBundles, req) {
  * @param {Object} res - an object containing the response
  * @returns {Object} transaction-response bundle
  */
-async function uploadTransactionBundle(req, res) {
+export async function uploadTransactionBundle(req: Request, res: Response): Promise<SchemaInstance> {
   logger.info('Base >>> transaction');
   const { resourceType, type, entry: entries } = req.body;
   const { base_version: baseVersion } = req.params;
@@ -118,7 +130,7 @@ async function uploadTransactionBundle(req, res) {
   logger.debug(`Request body: ${JSON.stringify(req.body)}`);
   logger.debug(`Request headers: ${JSON.stringify(req.headers)}`);
 
-  checkContentTypeHeader(headers);
+  checkContentTypeHeader(headers as Record<string, string>);
   // TODO: we will need to somehow store all data that is uploaded, even if it's bad data
   if (resourceType !== 'Bundle') {
     throw new BadRequestError(`Expected 'resourceType: Bundle', but received 'resourceType: ${resourceType}'.`);
@@ -126,7 +138,7 @@ async function uploadTransactionBundle(req, res) {
   if (type.toLowerCase() !== 'transaction') {
     throw new BadRequestError(`Expected 'type: transaction'. Received 'type: ${type}'.`);
   }
-  let xprovenanceIncluded;
+  let xprovenanceIncluded = false;
   if (req.headers['x-provenance']) {
     checkProvenanceHeader(req.headers);
     xprovenanceIncluded = true;
@@ -153,7 +165,7 @@ async function uploadTransactionBundle(req, res) {
  * @param {string} baseVersion base version from args passed in through client request
  * @returns {Object} an array of results that containing the results of the mongo insertions
  */
-async function uploadResourcesFromBundle(entries, baseVersion) {
+export async function uploadResourcesFromBundle(entries: fhir4.BundleEntry[], baseVersion: string) {
   logger.info('Inserting resources from transaction bundle');
   const scrubbedEntries = replaceReferences(entries);
 
@@ -162,6 +174,7 @@ async function uploadResourcesFromBundle(entries, baseVersion) {
     // TODO: Assume default PUT for now - cannot replace references until all related resources are known
     // (may be from a different searchset bundle)
     const { method } = entry.request ?? { method: 'PUT' };
+    // @ts-expect-error
     return insertBundleResources(entry, method).catch(e => {
       const operationOutcome = resolveSchema(baseVersion, 'operationoutcome');
       const results = new operationOutcome();
@@ -186,7 +199,10 @@ async function uploadResourcesFromBundle(entries, baseVersion) {
  * @returns {Object} an object containing the results of a mongo insertion or update for the
  * specified entry
  */
-async function insertBundleResources(entry, method) {
+async function insertBundleResources(
+  entry: fhir4.BundleEntry & { resource: fhir4.FhirResource; status?: number; statusText?: string },
+  method: string
+) {
   logger.debug(`Using ${method} method to insert entry: ${entry}`);
   checkSupportedResource(entry.resource.resourceType);
   if (method === 'POST') {
@@ -198,7 +214,11 @@ async function insertBundleResources(entry, method) {
     }
   }
   if (method === 'PUT') {
-    const { id, created } = await updateResource(entry.resource.id, entry.resource, entry.resource.resourceType);
+    const { id, created } = await updateResource(
+      entry.resource.id as string,
+      entry.resource,
+      entry.resource.resourceType
+    );
     if (created === true) {
       entry.status = 201;
       entry.statusText = 'Created';
@@ -213,4 +233,3 @@ async function insertBundleResources(entry, method) {
   }
   return entry;
 }
-module.exports = { uploadTransactionBundle, handleSubmitDataBundles, uploadResourcesFromBundle };
