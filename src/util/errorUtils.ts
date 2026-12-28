@@ -56,6 +56,12 @@ export class NotFoundError extends CustomServerError {
   }
 }
 
+export class GoneError extends CustomServerError {
+  constructor(message: string) {
+    super(message, 410, 'Deleted');
+  }
+}
+
 /**
  * Error class that throws ServerError with status code 500 and code Internal
  */

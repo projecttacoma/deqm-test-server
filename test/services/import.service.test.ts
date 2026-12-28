@@ -184,6 +184,27 @@ describe('Testing $bulk-submit', () => {
     await post(stopRequest).expect(200);
 
     expect((await getSubmittedStatus(paramOneInput)).status).toBe('stopped');
+    const statusPath = `/4_0_1/bulkstatus/${submission.id}`;
+    await supertest(server.app)
+      .post('/4_0_1/$bulk-submit-status')
+      .send({
+        resourceType: 'Parameters',
+        parameter: paramOneInput.parameter.filter(p => p.name === 'submitter' || p.name === 'submissionId')
+      })
+      .set('Content-Type', 'application/json+fhir')
+      .expect(202)
+      .expect('Content-Location', `${process.env.BASE_URL}${statusPath}`);
+    const stoppedResponse = await supertest(server.app)
+      .get(statusPath)
+      .expect(410)
+      .expect('Content-Type', /application\/fhir\+json/);
+    expect(stoppedResponse.headers['retry-after']).toBeUndefined();
+    expect(stoppedResponse.body.resourceType).toBe('OperationOutcome');
+    expect(stoppedResponse.body.issue[0]).toMatchObject({
+      severity: 'error',
+      code: 'Deleted',
+      details: { text: `Submission ${submission.submissionId} was stopped.` }
+    });
     expect(importQueue.createJob).toHaveBeenCalledTimes(1);
     expect((await db.collection('Patient').distinct('id')).sort()).toEqual(['legacy', 'updated']);
     expect(await db.collection('Observation').countDocuments({ id: 'unrecorded' })).toBe(0);

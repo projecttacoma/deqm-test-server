@@ -10,7 +10,7 @@ import {
 } from '../database/dbOperations';
 import { bulkSubmitFinalizationQueue } from '../queue/bulkSubmitFinalizationQueue';
 import logger from '../server/logger';
-import { NotFoundError } from '../util/errorUtils';
+import { GoneError, NotFoundError } from '../util/errorUtils';
 const fs = require('fs');
 const path = require('path');
 
@@ -20,6 +20,11 @@ export async function checkBulkStatus(req: any, res: any) {
   logger.debug(`Retrieving bulkStatus entry for client: ${clientId}`);
 
   const submissionStatus = await getBulkSubmissionStatusById(clientId);
+  if (submissionStatus?.status === 'stopped') {
+    res.type('application/fhir+json');
+    throw new GoneError(`Submission ${submissionStatus.submissionId} was stopped.`);
+  }
+
   const bulkStatuses = await getBulkImportStatuses(clientId);
 
   if (bulkStatuses.length === 0 && !submissionStatus) {
@@ -42,7 +47,6 @@ export async function checkBulkStatus(req: any, res: any) {
 
   // TODO: consider other actions for certain statuses here.
   // If completed, possibly call maybeFinalizeBulkSubmission just in case an earlier process failed?
-  // If stopped, maybe return something else?
 
   // Bulk Submit Draft IG: "The Data Recipient MAY return a partial export manifest and a
   // HTTP status of 202 while the submission is incomplete or being processed"
