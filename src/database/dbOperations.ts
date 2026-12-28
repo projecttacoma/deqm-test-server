@@ -205,16 +205,20 @@ export async function finalizeBulkSubmission(id: string, finalManifest: BulkSubm
   );
 }
 
+type StoredFhirResource = fhir4.FhirResource & { bulkImportFileId?: string };
+
+const bulkImportFileIdExclusion = { bulkImportFileId: 0 };
+
 /**
  * creates a new document in the specified collection
  * @param {Object} data the data of the document to be created
  * @param {string} resourceType type of desired resource, signifies collection resource is stored in
  * @returns {Object} an object with the id of the created document
  */
-export async function createResource(data: fhir4.FhirResource, resourceType: string) {
-  const collection = db.collection(resourceType);
+export async function createResource(data: StoredFhirResource, resourceType: string) {
+  const collection = db.collection<StoredFhirResource>(resourceType);
   logger.debug(`Inserting ${resourceType}/${data.id} into database`);
-  await collection.insertOne(data as Document);
+  await collection.insertOne(data);
   return { id: data.id };
 }
 
@@ -227,7 +231,7 @@ export async function createResource(data: fhir4.FhirResource, resourceType: str
 export async function findResourceById(id: string, resourceType: string) {
   const collection = db.collection(resourceType);
   logger.debug(`Searching database for ${resourceType}/${id}`);
-  return collection.findOne({ id: id }, { projection: { bulkImportFileId: 0 } });
+  return collection.findOne({ id }, { projection: bulkImportFileIdExclusion });
 }
 
 /**
@@ -236,10 +240,13 @@ export async function findResourceById(id: string, resourceType: string) {
  * @param {string} resourceType type of desired resource, signifies collection resource is stored in
  * @returns {Object} the data of the found document
  */
-export async function findOneResourceWithQuery(query: Filter<Document>, resourceType: string) {
+export async function findOneResourceWithQuery(
+  query: Filter<Document>,
+  resourceType: string
+): Promise<fhir4.FhirResource | null> {
   const collection = db.collection(resourceType);
   logger.debug(`Searching database for one ${resourceType} which matches query: ${JSON.stringify(query)}`);
-  return collection.findOne(query, { projection: { bulkImportFileId: 0 } });
+  return collection.findOne<fhir4.FhirResource>(query, { projection: bulkImportFileIdExclusion });
 }
 
 /**
@@ -248,10 +255,13 @@ export async function findOneResourceWithQuery(query: Filter<Document>, resource
  * @param {string} resourceType type of desired resource, signifies collection resource is stored in
  * @returns {Promise<Array>} an array of found objects which match the input query
  */
-export async function findResourcesWithQuery(query: Filter<Document>, resourceType: string) {
+export async function findResourcesWithQuery(
+  query: Filter<Document>,
+  resourceType: string
+): Promise<fhir4.FhirResource[]> {
   const collection = db.collection(resourceType);
   logger.debug(`Searching database for all ${resourceType}s which match query: ${JSON.stringify(query)}`);
-  return (await collection.find(query, { projection: { bulkImportFileId: 0 } })).toArray();
+  return await collection.find<fhir4.FhirResource>(query, { projection: bulkImportFileIdExclusion }).toArray();
 }
 
 /**
@@ -283,7 +293,7 @@ export async function updateResource(
   const collection = db.collection(resourceType);
   logger.debug(`Finding and updating ${resourceType}/${data.id} in database`);
 
-  const replacement = bulkImportFileId ? { ...data, bulkImportFileId } : data;
+  const replacement: StoredFhirResource = bulkImportFileId ? { ...data, bulkImportFileId } : data;
   const results = await collection.replaceOne({ id }, replacement, { upsert: true });
 
   // If the document cannot be created with the passed id, Mongo will throw an error
@@ -327,12 +337,14 @@ export async function removeResource(id: string, resourceType: string) {
  * Run an aggregation query on the database.
  * @param {Array} query Mongo aggregation pipeline array.
  * @param {string} resourceType The resource type (collection) to aggregate on.
- * @returns {Array} Array promise of results.
+ * @returns A promise that resolves to an array of aggregation results.
  */
 export async function findResourcesWithAggregation(query: Document[], resourceType: string) {
   const collection = db.collection(resourceType);
   logger.debug(`Running aggregation query on ${resourceType}s with query: ${JSON.stringify(query)}`);
-  return (await collection.aggregate(query)).toArray();
+  return await collection
+    .aggregate<Document & { data: fhir4.FhirResource[] }>([...query, { $project: { data: bulkImportFileIdExclusion } }])
+    .toArray();
 }
 
 /**
@@ -645,7 +657,7 @@ export async function isSubmissionStopped(id: string) {
  * Wrapper for the findResourceById function that only searches ndjsonStatuses db
  * @param {string} manifestId The id signifying the bulk status request
  * @param {string} fileUrl The ndjson fileUrl
- * @returns {Object} The ndjson status entry for the passed in clientId and fileUrl
+ * @returns {Promise<Object | null>} The ndjson status entry for the passed in manifestId and fileUrl
  */
 export async function getNdjsonFileStatus(manifestId: string, fileUrl: string) {
   const status = await findResourceById(manifestId + fileUrl, 'ndjsonStatuses');
