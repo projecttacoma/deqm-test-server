@@ -15,6 +15,7 @@ const {
   addPendingBulkImportRequest,
   createNdjsonStatus,
   getBulkSubmissionStatus,
+  initializeBulkFileCount,
   updateResource
 } = dbOperations;
 const { cleanUpDb, cleanUpTest } = require('../populateTestData');
@@ -118,6 +119,14 @@ describe('Testing $bulk-submit', () => {
     );
     const fileUrl = 'http://example.com/file.ndjson';
     const manifestId = manifests[0].id;
+    const importManifest = {
+      transactionTime: new Date().toISOString(),
+      requiresAccessToken: false,
+      output: [{ url: fileUrl }],
+      error: []
+    };
+    await initializeBulkFileCount(manifestId, 1, -1, importManifest);
+    await initializeBulkFileCount(secondManifestId, 1, -1, importManifest);
     await createNdjsonStatus(manifestId, fileUrl, []);
     for (const id of ['discard', 'updated']) {
       await addNdjsonSuccessfulResource(manifestId, fileUrl, 'Patient', id);

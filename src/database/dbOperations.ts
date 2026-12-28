@@ -630,14 +630,17 @@ export async function deleteStoppedNdjsonResources(fileId: string) {
 export async function deleteBulkSubmissionResources(clientId: string) {
   const manifests = await db
     .collection<BulkImportStatus>('bulkImportStatuses')
-    .find({ clientId }, { projection: { id: 1, _id: 0 } })
+    .find({ clientId }, { projection: { id: 1, 'importManifest.output.url': 1, _id: 0 } })
     .toArray();
-  if (manifests.length > 0) {
-    await deleteResourcesByImportFileIds(manifests.map(({ id }) => new RegExp(`^${id}`)));
+  const fileIds = manifests.flatMap(({ id, importManifest }) =>
+    (importManifest?.output ?? []).map(({ url }) => id + url)
+  );
+  if (fileIds.length > 0) {
+    await deleteResourcesByImportFileIds(fileIds);
   }
 }
 
-async function deleteResourcesByImportFileIds(fileIds: (string | RegExp)[]) {
+async function deleteResourcesByImportFileIds(fileIds: string[]) {
   await Promise.all(
     supportedResources.map(resourceType =>
       db.collection(resourceType).deleteMany({ bulkImportFileId: { $in: fileIds } })
