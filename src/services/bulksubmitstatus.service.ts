@@ -40,7 +40,8 @@ export async function bulkSubmitStatus(req: any, res: any) {
   // SHOULD include "respond-async", but the data consumer MAY process the request as if it was supplied
   if (
     prefer
-      ?.split(',')
+      ?.toLowerCase()
+      .split(',')
       .map(s => s.trim())
       .includes('separate-export-status')
   ) {

@@ -52,6 +52,9 @@ export async function checkBulkStatus(req: any, res: any) {
     return submissionStatus.finalManifest;
   }
 
+  // if no finalManifest or finalError exists, we're still in progress. clients shouldn't cache in-progress results
+  res.set('Cache-Control', 'no-store');
+
   // With separate-export-status, the HTTP code describes the poll and the header describes the job.
   // https://hl7.org/fhir/uv/bulkdata/4.0.0-202609-ballot/en/submit.html#response---in-progress-status
   if (separateExportStatus) {
