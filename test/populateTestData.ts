@@ -27,15 +27,22 @@ async function cleanUpDb() {
 
 async function cleanUpTest() {
   if (!!client.topology && client.topology.isConnected()) await cleanUpDb();
-  if (fs.existsSync('./tmp/testid')) fs.rmSync('./tmp/testid', { recursive: true });
-  if (fs.existsSync('./tmp/COMPLETED_REQUEST')) fs.rmSync('./tmp/COMPLETED_REQUEST', { recursive: true });
-  if (fs.existsSync('./tmp/COMPLETED_REQUEST_WITH_RESOURCE_COUNT'))
-    fs.rmSync('./tmp/COMPLETED_REQUEST_WITH_RESOURCE_COUNT', { recursive: true });
-  if (fs.existsSync('./tmp/COMPLETED_REQUEST_WITH_RESOURCE_ERRORS'))
-    fs.rmSync('./tmp/COMPLETED_REQUEST_WITH_RESOURCE_ERRORS', { recursive: true });
-  if (fs.existsSync('./tmp/INVALID_ID')) fs.rmSync('./tmp/INVALID_ID', { recursive: true });
-  if (fs.existsSync('./tmp/KNOWN_ERROR_REQUEST')) fs.rmSync('./tmp/KNOWN_ERROR_REQUEST', { recursive: true });
-  if (fs.existsSync('./tmp/UNKNOWN_ERROR_REQUEST')) fs.rmSync('./tmp/UNKNOWN_ERROR_REQUEST', { recursive: true });
+
+  const dirsToRemove = [
+    './tmp/testid',
+    './tmp/COMPLETED_REQUEST',
+    './tmp/COMPLETED_REQUEST_WITH_RESOURCE_COUNT',
+    './tmp/COMPLETED_REQUEST_WITH_RESOURCE_ERRORS',
+    './tmp/INVALID_ID',
+    './tmp/ERROR_REQUEST',
+    './tmp/KNOWN_ERROR_REQUEST',
+    './tmp/UNKNOWN_ERROR_REQUEST'
+  ];
+  for (const dir of dirsToRemove) {
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true });
+    }
+  }
   await importQueue.close();
   await ndjsonQueue.close();
   await execQueue.close();
@@ -58,7 +65,7 @@ const bulkStatusSetup = async () => {
   const submitter = { value: 'submitter' };
   const submissions = await Promise.all(
     testSubmissionStatuses.map(({ submissionId, status }) =>
-      createBulkSubmissionStatus(submitter, submissionId, { code: status })
+      createBulkSubmissionStatus(submitter, submissionId, { code: status }, '4_0_1')
     )
   );
   const clientIds = new Map(submissions.map(({ submissionId, id }) => [submissionId, id]));
