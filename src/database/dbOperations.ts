@@ -205,8 +205,6 @@ export async function finalizeBulkSubmission(id: string, finalManifest: BulkSubm
   );
 }
 
-type StoredFhirResource = fhir4.FhirResource & { bulkImportFileId?: string };
-
 const bulkImportFileIdExclusion = { bulkImportFileId: 0 };
 
 /**
@@ -215,10 +213,10 @@ const bulkImportFileIdExclusion = { bulkImportFileId: 0 };
  * @param {string} resourceType type of desired resource, signifies collection resource is stored in
  * @returns {Object} an object with the id of the created document
  */
-export async function createResource(data: StoredFhirResource, resourceType: string) {
-  const collection = db.collection<StoredFhirResource>(resourceType);
+export async function createResource(data: fhir4.FhirResource, resourceType: string) {
+  const collection = db.collection(resourceType);
   logger.debug(`Inserting ${resourceType}/${data.id} into database`);
-  await collection.insertOne(data);
+  await collection.insertOne(data as Document);
   return { id: data.id };
 }
 
@@ -293,7 +291,7 @@ export async function updateResource(
   const collection = db.collection(resourceType);
   logger.debug(`Finding and updating ${resourceType}/${data.id} in database`);
 
-  const replacement: StoredFhirResource = bulkImportFileId ? { ...data, bulkImportFileId } : data;
+  const replacement = bulkImportFileId ? { ...data, bulkImportFileId } : data;
   const results = await collection.replaceOne({ id }, replacement, { upsert: true });
 
   // If the document cannot be created with the passed id, Mongo will throw an error
