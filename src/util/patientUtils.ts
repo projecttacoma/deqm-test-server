@@ -51,7 +51,7 @@ export async function getPatientData(
   patientId: string,
   dataRequirements?: fhir4.DataRequirement[]
 ): Promise<fhir4.FhirResource[]> {
-  const patient = await findResourceById(patientId, 'Patient');
+  const patient = (await findResourceById(patientId, 'Patient')) as fhir4.Patient | null;
   if (!patient) {
     throw new ResourceNotFoundError(`Patient with id ${patientId} does not exist in the server`);
   }
@@ -120,13 +120,13 @@ export async function retrievePatientIds(query: {
         },
         'Patient'
       );
-      return patients.map(e => e.id);
+      return patients.map(e => e.id) as string[];
     }
     const patients = await findResourcesWithQuery(
       getResourceReference('managingOrganization', organization),
       'Patient'
     );
-    return patients.map(e => e.id);
+    return patients.map(e => e.id) as string[];
   }
 }
 

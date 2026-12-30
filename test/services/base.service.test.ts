@@ -10,6 +10,12 @@ const { buildConfig } = require('../../src/config/profileConfig');
 const { initialize } = require('../../src/server/server');
 const { SINGLE_AGENT_PROVENANCE } = require('../fixtures/provenanceFixtures');
 const { db } = require('../../src/database/connection');
+const {
+  findResourceById,
+  findOneResourceWithQuery,
+  findResourcesWithQuery,
+  findResourcesWithAggregation
+} = require('../../src/database/dbOperations');
 
 const updatePatient = { resourceType: 'Patient', id: 'testPatient', name: 'anUpdate' };
 
@@ -32,6 +38,38 @@ describe('base.service', () => {
     const dataToImport = [testMeasure, testLibrary, testPatient, testPatient2];
     await testSetup(dataToImport);
   });
+
+  test('keeps the bulk import file ID out of FHIR reads and search results', async () => {
+    const filter = { id: testPatient.id };
+    const patients = db.collection('Patient');
+    await patients.updateOne(filter, { $set: { bulkImportFileId: 'manifest-file' } });
+
+    const [byId, byQuery, [fromQuery], [facet]] = await Promise.all([
+      findResourceById(testPatient.id, 'Patient'),
+      findOneResourceWithQuery(filter, 'Patient'),
+      findResourcesWithQuery(filter, 'Patient'),
+      findResourcesWithAggregation(
+        [{ $match: filter }, { $facet: { metadata: [{ $count: 'total' }], data: [{ $limit: 1 }] } }],
+        'Patient'
+      )
+    ]);
+    for (const resource of [byId, byQuery, fromQuery, facet.data[0]]) {
+      expect(resource).toMatchObject({ id: testPatient.id });
+      expect(resource).not.toHaveProperty('bulkImportFileId');
+    }
+
+    const read = await supertest(server.app)
+      .get(`/4_0_1/Patient/${testPatient.id}`)
+      .set('Accept', 'application/json+fhir')
+      .expect(200);
+    expect(read.body).not.toHaveProperty('bulkImportFileId');
+
+    const search = await supertest(server.app).get('/4_0_1/Patient').set('Accept', 'application/json+fhir').expect(200);
+    const entry = search.body.entry.find(entry => entry.resource.id === testPatient.id);
+    expect(entry.resource).not.toHaveProperty('bulkImportFileId');
+    expect(await patients.findOne(filter)).toHaveProperty('bulkImportFileId', 'manifest-file');
+  });
+
   describe('searchById', () => {
     test('test searchById with correctHeaders and the id should be in database', async () => {
       await supertest(server.app)

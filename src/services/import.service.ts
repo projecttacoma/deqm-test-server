@@ -1,6 +1,7 @@
 import {
   addPendingBulkImportRequest,
   createBulkSubmissionStatus,
+  deleteBulkSubmissionResources,
   getBulkSubmissionStatus,
   removePendingBulkImportRequest,
   updateSubmissionStatus
@@ -41,40 +42,53 @@ async function bulkImport(req: any, res: any) {
     throw new BadRequestError('Request must include a submissionId parameter.');
   }
 
+  const requestedStatus = submissionStatus?.code;
   let bulkSubmissionStatus = await getBulkSubmissionStatus(submitter, submissionId);
-  if (bulkSubmissionStatus?.status === 'stopped' || bulkSubmissionStatus?.status === 'completed') {
+  // A repeated stop can retry cleanup if deletion failed after the status was saved.
+  if (
+    bulkSubmissionStatus?.status === 'completed' ||
+    (bulkSubmissionStatus?.status === 'stopped' && requestedStatus !== 'stopped')
+  ) {
     throw new BadRequestError(
       `Request applies a submission update to existing ${bulkSubmissionStatus?.status} submission`
     );
   }
 
-  if (!manifestUrl) {
-    if (submissionStatus?.code === 'completed' || submissionStatus?.code === 'stopped') {
-      await updateSubmissionStatus(submitter, submissionId, submissionStatus.code);
-
-      // enqueue a "finalization" job to perform any needed processing (if the data has already been loaded)
-      if (submissionStatus.code === 'completed' && bulkSubmissionStatus != null) {
-        await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
-      }
-
-      res.status(200);
-      return;
-    } else {
-      throw new BadRequestError('Request must include a manifestUrl parameter or appropriate submission status.');
-    }
-  }
-  if (!baseUrl) {
+  if (manifestUrl && !baseUrl) {
     throw new BadRequestError('Request must include a fhirBaseUrl parameter.');
   }
 
-  const requestedStatus = submissionStatus?.code;
-  const closesSubmission = requestedStatus === 'completed' || requestedStatus === 'stopped';
+  if (requestedStatus === 'stopped') {
+    const clientId =
+      bulkSubmissionStatus?.status === 'stopped'
+        ? bulkSubmissionStatus.id
+        : await updateSubmissionStatus(submitter, submissionId, requestedStatus);
+    await deleteBulkSubmissionResources(clientId);
+    res.status(200);
+    return;
+  }
+
+  if (!manifestUrl || !baseUrl) {
+    if (requestedStatus !== 'completed') {
+      throw new BadRequestError('Request must include a manifestUrl parameter or appropriate submission status.');
+    }
+
+    await updateSubmissionStatus(submitter, submissionId, requestedStatus);
+
+    // enqueue a "finalization" job to perform any needed processing (if the data has already been loaded)
+    if (bulkSubmissionStatus != null) {
+      await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
+    }
+
+    res.status(200);
+    return;
+  }
 
   if (!bulkSubmissionStatus) {
     bulkSubmissionStatus = await createBulkSubmissionStatus(
       submitter,
       submissionId,
-      closesSubmission ? undefined : submissionStatus,
+      requestedStatus === 'completed' ? undefined : submissionStatus,
       req.params.base_version
     );
   }
@@ -101,11 +115,9 @@ async function bulkImport(req: any, res: any) {
     throw error;
   });
 
-  if (closesSubmission) {
+  if (requestedStatus === 'completed') {
     await updateSubmissionStatus(submitter, submissionId, requestedStatus);
-    if (requestedStatus === 'completed') {
-      await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
-    }
+    await maybeFinalizeBulkSubmission(bulkSubmissionStatus.id);
   }
 
   logger.debug(`Queued manifest retrieval job ${createdJob.id} for ${manifestUrl}`);
